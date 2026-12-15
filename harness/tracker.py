@@ -131,6 +131,8 @@ class Tracker:
             money = f"{usd:>9.4f} {usd * rate:>8.2f}" if usd is not None else "  unknown price"
             out.append(f"{r['module']:<{width}}  {r['calls']:>5}  {r['input_tokens']:>9}  "
                        f"{r['output_tokens']:>10}  {money}")
+        if self.steps:
+            out.append(f"average input tokens per call: {self.input_tokens // len(self.steps)}")
         if self.total_cost_usd is None:
             out.append(f"(no price known for model '{self.model}': set PRICE_INPUT_PER_M and "
                        "PRICE_OUTPUT_PER_M in .env)")

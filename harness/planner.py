@@ -90,12 +90,15 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
             if tracker.over_budget:
                 result.stopped_for_budget = True
                 log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
+                toolbox.focus = None
                 return result
             tracker.module = plan.module
+            toolbox.focus = {plan.module}
             test_file = _test_file_for(plan.module, index, toolbox)
             names = ", ".join(t.qualname for t in batch)
             log(f"\n=== {plan.module} ({index}/{len(batches)}): {names}")
             task = TASK.format(module=plan.module, test_file=test_file,
                                context=build_context(root, batch))
             result.runs.append((plan.module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
+    toolbox.focus = None
     return result

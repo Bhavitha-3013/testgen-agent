@@ -11,7 +11,7 @@ import json
 from dataclasses import dataclass, field
 from pathlib import Path
 
-MAX_FAILURE_CHARS = 1_500
+MAX_FAILURE_CHARS = 1_200
 MAX_FAILURES_SHOWN = 8
 
 # pytest exit codes
@@ -83,7 +83,8 @@ class TestReport:
             text += f", coverage {self.coverage_percent:.0f}%"
         return text
 
-    def for_agent(self) -> str:
+    def for_agent(self, focus: set[str] | None = None) -> str:
+        """Text for the model. `focus` limits per-file coverage to those source files."""
         lines = [f"Result: {self.summary()}  (exit_code {self.exit_code}, ran in {self.sandbox})"]
         if self.failures:
             lines.append("\nFailures:")
@@ -91,9 +92,10 @@ class TestReport:
                 lines.append(f"- {f.test} [{f.outcome}]\n{_indent(f.message)}")
             if len(self.failures) > MAX_FAILURES_SHOWN:
                 lines.append(f"... and {len(self.failures) - MAX_FAILURES_SHOWN} more")
-        if self.files:
+        files = [f for f in self.files if focus is None or f.path in focus]
+        if files:
             lines.append("\nCoverage of source files:")
-            for fc in self.files:
+            for fc in files:
                 missing = _ranges(fc.missing_lines) or "none"
                 lines.append(f"- {fc.path}: {fc.percent:.0f}% (lines not covered: {missing})")
         if self.total == 0 or self.timed_out:

@@ -11,6 +11,8 @@ import os
 from harness.providers.base import LLMProvider, LLMTurn, ToolCall
 from harness.tools import ToolResult, ToolSpec
 
+KEEP_CHARS = 300  # how much of an older tool result stays in the history
+
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 # Cheap, current Flash-Lite model. (2.5 models are closed to new users, so they return 404.)
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
@@ -49,7 +51,36 @@ class OpenAICompatibleProvider(LLMProvider):
         self.messages = [{"role": "system", "content": system},
                          {"role": "user", "content": user}]
 
+    def compact_history(self) -> None:
+        """Shrink everything before the latest assistant turn.
+
+        Each call resends the whole conversation, so old file contents and old test output
+        would be paid for again and again. The latest turn stays complete; older tool results
+        are cut to their first lines, and test files the model wrote earlier are replaced by a
+        note (they are on disk, so the model can read_file them if needed).
+        """
+        last_assistant = max((i for i, m in enumerate(self.messages) if m.get("role") == "assistant"),
+                             default=-1)
+        for i, m in enumerate(self.messages[:last_assistant]):
+            if m.get("role") == "tool":
+                content = m.get("content") or ""
+                if len(content) > KEEP_CHARS and not content.endswith("chars]"):
+                    m["content"] = (content[:KEEP_CHARS] +
+                                    f"\n[older result trimmed to save tokens: {len(content)} chars]")
+            elif m.get("role") == "assistant":
+                for tc in m.get("tool_calls") or []:
+                    fn = tc.get("function") or {}
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(args, dict) and len(str(args.get("content", ""))) > KEEP_CHARS:
+                        args["content"] = (f"<{len(args['content'])} chars written to "
+                                           f"{args.get('path', 'the file')}; use read_file to see it>")
+                        fn["arguments"] = json.dumps(args)
+
     def next_turn(self) -> LLMTurn:
+        self.compact_history()
         response = self.client.chat.completions.create(
             model=self.model, messages=self.messages, tools=self.tools)
         choice = response.choices[0]

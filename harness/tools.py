@@ -66,6 +66,7 @@ class Toolbox:
     failure_counts: dict[str, int] = field(default_factory=dict)  # "file::test" -> failed runs
     removed: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", reason)
     rejected_writes: int = 0
+    focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -243,7 +244,7 @@ class Toolbox:
             raise ToolError(str(exc)) from None
         self.last_test_run = report
         notes = self._enforce_repair_limit(report)
-        return report.for_agent() + ("\n\n" + "\n".join(notes) if notes else "")
+        return report.for_agent(self.focus) + ("\n\n" + "\n".join(notes) if notes else "")
 
     def _enforce_repair_limit(self, report: TestReport) -> list[str]:
         """Count failures of the agent's own tests; delete tests that keep failing."""

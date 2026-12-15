@@ -52,3 +52,10 @@ def test_timeout_kills_slow_tests(repo):
 def test_line_ranges():
     assert _ranges([1, 2, 3, 7, 9, 10]) == "1-3, 7, 9-10"
     assert _ranges([]) == ""
+
+
+def test_focus_limits_coverage_lines(repo):
+    _write(repo, "test_calc.py", "from calculator import add\ndef test_add(): assert add(1, 2) == 3\n")
+    report = LocalRunner().run(repo, "tests")
+    text = report.for_agent({"calculator.py"})
+    assert "calculator.py:" in text and "string_utils.py" not in text

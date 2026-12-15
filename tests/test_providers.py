@@ -83,3 +83,42 @@ def test_openai_404_lists_available_models():
     assert "model not found" in msg
     assert "gemini-3.5-flash-lite" in msg and "embedding" not in msg
     assert "--model" in msg
+
+
+def test_openai_history_is_compacted_before_each_call(repo):
+    sent = []
+    big_file = "def test_x():\n    assert 1 + 1 == 2\n" * 50
+
+    def reply(i):
+        tool_call = NS(id=f"call_{i}", function=NS(
+            name="write_test_file", arguments=json.dumps({"path": "tests/test_a.py", "content": big_file})))
+        dumped = {"role": "assistant", "tool_calls": [
+            {"id": f"call_{i}", "type": "function",
+             "function": {"name": "write_test_file",
+                          "arguments": json.dumps({"path": "tests/test_a.py", "content": big_file})}}]}
+        message = NS(content=None, tool_calls=[tool_call], model_dump=lambda exclude_none: dumped)
+        return NS(choices=[NS(message=message, finish_reason="tool_calls")],
+                  usage=NS(prompt_tokens=1, completion_tokens=1))
+
+    def create(**kw):
+        sent.append(json.loads(json.dumps(kw["messages"])))  # snapshot of what was sent
+        return reply(len(sent))
+
+    provider = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+    provider.client = NS(chat=NS(completions=NS(create=create)))
+    provider.model, provider.name = "m", "openai"
+    provider.start("sys", "task with context", Toolbox(repo).specs())
+    for i in range(3):
+        provider.next_turn()
+        provider.add_tool_results([ToolResult(f"call_{i + 1}", "run_tests", "x" * 5000)])
+
+    third = sent[2]
+    assert third[1]["content"] == "task with context"           # the task itself is never trimmed
+    older_tool, latest_tool = third[3], third[5]
+    assert len(older_tool["content"]) < 400 and "trimmed" in older_tool["content"]
+    assert latest_tool["content"] == "x" * 5000                  # latest result stays complete
+    older_args = json.loads(third[2]["tool_calls"][0]["function"]["arguments"])
+    assert older_args["content"].startswith("<") and "read_file" in older_args["content"]
+    latest_args = json.loads(third[4]["tool_calls"][0]["function"]["arguments"])
+    assert latest_args["content"] == big_file
+    assert len(json.dumps(third)) < len(json.dumps(sent[1])) + 6000

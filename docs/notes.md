@@ -53,6 +53,11 @@ Problems I hit and what I learned. These become interview answers.
   module needs `mypy`, which the no-network sandbox doesn't have (detected with `ast`, then skipped).
 - **Money in two currencies.** Prices are per 1M tokens and change often, so they're in one table
   with `.env` overrides. `--max-cost` stops the run before it overspends.
+- **First real run: 103 calls, ~6,600 input tokens per call, hit the $0.25 cap.** The trimmed context
+  wasn't the problem; the *history* was. Every call resent every earlier test file the model wrote
+  and every earlier test report (with coverage for all of tinydb's files). Fixes: keep only the latest
+  turn in full, trim older tool results to 300 chars, replace old written files with a note, and
+  report coverage only for the module being worked on.
 
 ## Later: project website / demo page checklist
 
