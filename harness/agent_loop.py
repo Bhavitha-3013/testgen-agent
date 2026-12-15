@@ -1,0 +1,111 @@
+"""The core agent loop.
+
+    send prompt -> model returns tool calls -> run them -> send results back -> repeat
+
+The loop stops when the model replies without any tool call (it is done), or
+when it hits `max_steps`. One step = one model call plus the tools it asked for.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+
+from harness.providers.base import LLMProvider
+from harness.tools import Toolbox
+from harness.tracker import Tracker
+
+DEFAULT_MAX_STEPS = 15
+
+SYSTEM_PROMPT = """\
+You are TestPilot, an agent that writes pytest unit tests for Python code.
+
+Work like this:
+1. Look at the repository with list_files and read the source you are testing.
+2. Write a test file with write_test_file. Tests go in tests/, named test_<module>_<thing>.py.
+3. Run it with run_tests. If a test fails because the test is wrong, fix the test and run again.
+   If it fails because the source code has a real bug, keep the test, and mention the bug.
+4. When the tests run and you are satisfied, reply with a short summary and no tool call.
+
+Rules:
+- Never try to modify source files. You can only write inside tests/.
+- Import the code under test the way the repository is laid out (the repo root is on sys.path).
+- Every test must assert something meaningful about behaviour: normal cases, edge cases and errors.
+  No `assert True`, no tests without assertions.
+- Keep tests small, independent and deterministic.
+"""
+
+
+@dataclass
+class AgentResult:
+    status: str  # "finished" | "max_steps" | "error"
+    steps: int
+    final_message: str = ""
+    files_written: list[str] = field(default_factory=list)
+    tests_passed: bool | None = None  # result of the last run_tests call, if any
+    error: str = ""
+
+    @property
+    def success(self) -> bool:
+        return self.status == "finished" and bool(self.files_written) and bool(self.tests_passed)
+
+    def summary(self) -> str:
+        tests = {None: "tests never run", True: "last test run passed",
+                 False: "last test run FAILED"}[self.tests_passed]
+        files = ", ".join(self.files_written) or "no test files written"
+        extra = f" error: {self.error}" if self.error else ""
+        return f"{self.steps} steps; {files}; {tests}.{extra}"
+
+
+def build_task(target: str | None) -> str:
+    if not target:
+        return ("Write pytest unit tests for the Python code in this repository. "
+                "Pick one function that has no tests yet, test it well, and make sure the tests run.")
+    if ":" in target:
+        path, func = target.split(":", 1)
+        return (f"Write pytest unit tests for the function `{func}` in `{path}`. "
+                "Write one test file and make sure the tests run.")
+    return f"Write pytest unit tests for `{target}`. Write one test file and make sure the tests run."
+
+
+def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
+              max_steps: int = DEFAULT_MAX_STEPS, tracker: Tracker | None = None,
+              system_prompt: str = SYSTEM_PROMPT) -> AgentResult:
+    tracker = tracker or Tracker(verbose=False)
+    tracker.run_started(provider=provider.name, model=provider.model,
+                        repo=str(toolbox.repo_root), max_steps=max_steps)
+    provider.start(system_prompt, task, toolbox.specs())
+
+    def result(status: str, steps: int, message: str = "", error: str = "") -> AgentResult:
+        last = toolbox.last_test_run
+        return AgentResult(status, steps, message, list(toolbox.files_written),
+                           None if last is None else last.passed, error)
+
+    for step in range(1, max_steps + 1):
+        t0 = tracker.step_started(step, max_steps)
+        try:
+            turn = provider.next_turn()
+        except Exception as exc:  # network / auth / rate-limit errors end the run cleanly
+            res = result("error", step, error=f"{type(exc).__name__}: {exc}")
+            tracker.run_finished(res)
+            return res
+        record = tracker.model_replied(step, turn, t0)
+
+        if not turn.tool_calls:  # the model is done
+            status = "finished" if turn.stop_reason not in ("refusal", "max_tokens") else "error"
+            res = result(status, step, turn.text.strip(),
+                         error="" if status == "finished" else f"stop_reason={turn.stop_reason}")
+            tracker.run_finished(res)
+            return res
+
+        results = []
+        for call in turn.tool_calls:
+            t_tool = time.monotonic()
+            tool_result = toolbox.execute(call.id, call.name, call.arguments)
+            tracker.tool_ran(record, call, tool_result, time.monotonic() - t_tool)
+            results.append(tool_result)
+        provider.add_tool_results(results)
+
+    res = result("max_steps", max_steps, error=f"stopped after {max_steps} steps")
+    tracker.run_finished(res)
+    return res
