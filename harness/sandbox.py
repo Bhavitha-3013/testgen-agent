@@ -14,6 +14,7 @@ It's a fallback for when Docker isn't installed.
 
 from __future__ import annotations
 
+import json
 import os
 import shutil
 import subprocess
@@ -25,7 +26,7 @@ from pathlib import Path
 from harness.results import TestReport, parse_reports
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-IMAGE = "testpilot-sandbox:1"
+IMAGE = "testpilot-sandbox:2"  # bump when the Dockerfile changes, so it gets rebuilt
 DOCKERFILE_DIR = PROJECT_ROOT / "sandbox"
 DEFAULT_TIMEOUT = 120
 MAX_OUTPUT_CHARS = 4_000
@@ -45,6 +46,45 @@ omit =
 [json]
 show_contexts = True
 """
+
+
+MUTATION_TIMEOUT = 1200
+
+
+def mutmut_config(repo_root: Path, modules: list[str]) -> str:
+    """A [mutmut] section that mutates only `modules`.
+
+    mutmut copies whole source folders, so we point it at each module's top folder and list
+    every other .py file in those folders under do_not_mutate.
+    """
+    roots = sorted({m.split("/")[0] if m.split("/")[0] != "src" else "/".join(m.split("/")[:2])
+                    for m in modules})
+    others = []
+    for root in roots:
+        base = repo_root / root
+        if base.is_dir():
+            others += [p.relative_to(repo_root).as_posix() for p in sorted(base.rglob("*.py"))
+                       if p.relative_to(repo_root).as_posix() not in modules]
+    lines = ["", "[mutmut]", "source_paths ="] + [f"    {r}" for r in roots]
+    if others:
+        lines += ["do_not_mutate ="] + [f"    {o}" for o in others]
+    lines += ["pytest_add_cli_args =", "    -p", "    no:cacheprovider", "    -o", "    addopts=",
+              "pytest_add_cli_args_test_selection =", "    tests/", ""]
+    return "\n".join(lines)
+
+
+def parse_mutation_output(output: str) -> dict | None:
+    """Pull the JSON stats that `mutmut export-cicd-stats` saved (we cat it at the end)."""
+    start = output.rfind("{\n")
+    if start == -1:
+        return None
+    try:
+        stats = json.loads(output[start:output.rfind("}") + 1])
+    except json.JSONDecodeError:
+        return None
+    tested = stats.get("total", 0) - stats.get("skipped", 0)
+    stats["score"] = round(100.0 * stats.get("killed", 0) / tested, 1) if tested else None
+    return stats
 
 
 class SandboxError(Exception):
@@ -94,6 +134,11 @@ class Runner:
 
     def _out_path(self, out_dir: Path) -> str:
         return out_dir.as_posix()
+
+    def mutation_test(self, repo_root: Path, modules: list[str],
+                      timeout: int = MUTATION_TIMEOUT) -> dict | None:
+        """Run mutmut on `modules` against the repo's tests/ folder. Returns its stats + score."""
+        raise SandboxError("mutation testing needs Docker (mutmut doesn't run natively on Windows)")
 
     def _execute(self, repo_root: Path, args: list[str], out_dir: Path) -> tuple[int, str, bool]:
         raise NotImplementedError
@@ -170,6 +215,33 @@ class DockerRunner(Runner):
             self.image,
             "python", "-m", "pytest", *args,
         ]
+
+    def mutation_test(self, repo_root, modules, timeout=MUTATION_TIMEOUT):
+        """mutmut needs to write files, so it works on a copy of the repo inside the container."""
+        self.ensure_image()
+        name = f"testpilot-mut-{uuid.uuid4().hex[:12]}"
+        script = ('cp -r /repo /work/r && cd /work/r && printf "%s" "$MUTMUT_CFG" >> setup.cfg '
+                  '&& (mutmut run --max-children 2 > /work/run.log 2>&1; tail -c 2000 /work/run.log) '
+                  '&& mutmut export-cicd-stats > /dev/null && cat mutants/mutmut-cicd-stats.json')
+        cmd = [
+            "docker", "run", "--rm", "--name", name, "--network", "none",
+            "--memory", "1g", "--cpus", "2", "--pids-limit", "512",
+            "--read-only", "--tmpfs", "/tmp:rw,size=128m", "--tmpfs", "/work:rw,exec,size=512m,mode=1777",
+            "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
+            "--mount", f"type=bind,source={Path(repo_root).resolve()},target=/repo,readonly",
+            "-e", "HOME=/tmp", "-e", f"MUTMUT_CFG={mutmut_config(Path(repo_root), modules)}",
+            "-w", "/work", self.image, "sh", "-c", script,
+        ]
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
+                                  errors="replace", timeout=timeout)
+        except subprocess.TimeoutExpired:
+            subprocess.run(["docker", "kill", name], capture_output=True)
+            raise SandboxError(f"mutation testing timed out after {timeout}s") from None
+        stats = parse_mutation_output(proc.stdout)
+        if stats is None:
+            raise SandboxError("mutmut failed:\n" + _tail(proc.stdout + proc.stderr, 2000))
+        return stats
 
     def _execute(self, repo_root, args, out_dir):
         self.ensure_image()

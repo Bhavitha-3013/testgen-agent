@@ -1,8 +1,223 @@
-"""Evaluation runner. Planned for Week 5.
+"""Evaluate TestPilot against a one-shot baseline on real repos.
 
-Will measure coverage before/after, pass rate, mutation score, cost and time
-per repo, against a one-shot baseline, and print a results table.
+    python evals/run_eval.py --list                              # show the repos
+    python evals/run_eval.py tinydb --provider gemini            # one repo: baseline + agent
+    python evals/run_eval.py all --provider gemini               # every repo, one after another
+    python evals/run_eval.py --table                             # results table from saved runs
+
+Both methods start from scratch (the repo's own tests are removed) on the same modules:
+  baseline = ask the LLM once per module, no loop, no checks
+  agent    = TestPilot (planner + tools + self-repair + quality filters)
+For each: coverage, number of tests, pass rate, mutation score (mutmut, in Docker),
+cost and time. Results are saved in evals/results/ and summed up in RESULTS.md.
 """
 
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from harness.baseline import run_baseline  # noqa: E402
+from harness.curator import curate  # noqa: E402
+from harness.env import MissingKeyError, load_env_file, require_key  # noqa: E402
+from harness.planner import run_planned, select_modules, source_files  # noqa: E402
+from harness.pricing import usd_to_inr  # noqa: E402
+from harness.providers import PROVIDERS, make_provider  # noqa: E402
+from harness.sandbox import DockerRunner, SandboxError, make_runner  # noqa: E402
+from harness.tools import Toolbox  # noqa: E402
+from harness.tracker import Tracker  # noqa: E402
+from harness.workspace import make_workspace  # noqa: E402
+
+EVAL_DIR = ROOT / "evals"
+CLONES = EVAL_DIR / "repos"
+RESULTS = EVAL_DIR / "results"
+WORKSPACES = ROOT / "runs" / "eval-workspaces"
+DEFAULT_MAX_COST = 0.25  # US dollars per repo per method
+
+
+def load_repos() -> list[dict]:
+    return json.loads((EVAL_DIR / "repos.json").read_text(encoding="utf-8"))["repos"]
+
+
+def ensure_clone(repo: dict) -> Path:
+    dest = CLONES / repo["name"]
+    if not dest.exists():
+        print(f"Cloning {repo['url']} @ {repo['tag']} ...")
+        CLONES.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["git", "clone", "--quiet", "--depth", "1", "--branch", repo["tag"],
+                        repo["url"], str(dest)], check=True)
+    return dest
+
+
+def run_method(method: str, repo: dict, provider, runner, max_cost: float,
+               mutation: bool, verbose: bool) -> dict:
+    print(f"\n######## {repo['name']} / {method} ########")
+    ws = make_workspace(ensure_clone(repo), WORKSPACES / method)
+    skipped, not_selected = select_modules(ws, repo.get("only"))
+    runner.extra_omit = sorted(set(skipped) | set(not_selected))
+    modules = [m for m in source_files(ws) if m not in skipped and m not in not_selected]
+    tracker = Tracker(verbose=verbose, color=False, model=provider.model, max_cost_usd=max_cost)
+    started = time.monotonic()
+
+    rejected = removed = 0
+    if method == "baseline":
+        run_baseline(provider, ws, modules, tracker)
+    else:
+        toolbox = Toolbox(ws, runner=runner)
+        run_planned(provider, toolbox, tracker, only=repo.get("only"))
+        if toolbox.files_written:
+            curation = curate(toolbox)
+            removed = len(curation.removed)
+        rejected = len(toolbox.rejected_tests)
+
+    final = runner.run(ws, ".")
+    seconds = time.monotonic() - started  # generation + test runs, not mutation testing
+
+    mutation_stats = None
+    if mutation and repo.get("mutate") and final.total:
+        print(f"Mutation testing {', '.join(repo['mutate'])} (can take several minutes)...")
+        try:
+            mutation_stats = runner.mutation_test(ws, repo["mutate"])
+        except SandboxError as exc:
+            print(f"  mutation testing failed: {str(exc)[:300]}")
+
+    ran = final.passed + final.failed + final.errors
+    cost = tracker.total_cost_usd
+    result = {
+        "repo": repo["name"], "tag": repo["tag"], "method": method,
+        "provider": provider.name, "model": provider.model,
+        "modules": modules, "skipped_modules": skipped,
+        "coverage": final.coverage_percent or 0.0,
+        "tests": final.total, "passed": final.passed, "failed": final.failed, "errors": final.errors,
+        "pass_rate": round(100.0 * final.passed / ran, 1) if ran else 0.0,
+        "mutation": mutation_stats,
+        "rejected_at_write": rejected, "removed_by_curation": removed,
+        "llm_calls": len(tracker.steps), "input_tokens": tracker.input_tokens,
+        "output_tokens": tracker.output_tokens,
+        "cost_usd": cost, "cost_inr": None if cost is None else round(cost * usd_to_inr(), 2),
+        "seconds": round(seconds, 1),
+        "hit_cost_limit": tracker.over_budget,
+        "workspace": str(ws),
+        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+    }
+    RESULTS.mkdir(parents=True, exist_ok=True)
+    (RESULTS / f"{repo['name']}__{method}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    print(f"=> {method}: coverage {result['coverage']:.0f}%, {final.summary()}, "
+          f"cost ${cost or 0:.4f}, {seconds:.0f}s")
+    return result
+
+
+# ---------------------------------------------------------------------------
+# results table
+# ---------------------------------------------------------------------------
+def _fmt_mut(m: dict | None) -> str:
+    return "n/a" if not m or m.get("score") is None else f"{m['score']:.0f}%"
+
+
+def results_table() -> str:
+    rows = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(RESULTS.glob("*__*.json"))]
+    if not rows:
+        return "No results yet. Run: python evals/run_eval.py tinydb --provider gemini"
+    rows.sort(key=lambda r: (r["repo"], r["method"] != "baseline"))
+    lines = ["| Repo | Method | Coverage | Tests | Pass rate | Mutation score | LLM calls | Cost (₹) | Time |",
+             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:
+        inr = "?" if r["cost_inr"] is None else f"{r['cost_inr']:.2f}"
+        cap = " (cap)" if r.get("hit_cost_limit") else ""
+        lines.append(f"| {r['repo']} | {r['method']} | {r['coverage']:.0f}% | {r['tests']} | "
+                     f"{r['pass_rate']:.0f}% | {_fmt_mut(r['mutation'])} | {r['llm_calls']} | "
+                     f"{inr}{cap} | {r['seconds']:.0f}s |")
+
+    summary = []
+    for method in ("baseline", "agent"):
+        mine = [r for r in rows if r["method"] == method]
+        if not mine:
+            continue
+        cov = sum(r["coverage"] for r in mine) / len(mine)
+        pr = sum(r["pass_rate"] for r in mine) / len(mine)
+        muts = [r["mutation"]["score"] for r in mine if r["mutation"] and r["mutation"].get("score") is not None]
+        mut = f", mutation score {sum(muts) / len(muts):.0f}%" if muts else ""
+        inr = sum(r["cost_inr"] or 0 for r in mine)
+        summary.append(f"- **{method}** ({len(mine)} repos): average coverage {cov:.0f}%, "
+                       f"pass rate {pr:.0f}%{mut}, total cost ₹{inr:.2f}")
+    both = {r["repo"] for r in rows if r["method"] == "agent"} & {r["repo"] for r in rows if r["method"] == "baseline"}
+    if both:
+        b = [r["coverage"] for r in rows if r["repo"] in both and r["method"] == "baseline"]
+        a = [r["coverage"] for r in rows if r["repo"] in both and r["method"] == "agent"]
+        summary.append(f"\n**Baseline: {sum(b) / len(b):.0f}% coverage → TestPilot: "
+                       f"{sum(a) / len(a):.0f}%** (same {len(both)} repos, from scratch)")
+    model = rows[-1]["model"]
+    return (f"## Results ({model})\n\n" + "\n".join(lines) + "\n\n" + "\n".join(summary) +
+            "\n\nCoverage and mutation score are measured on the selected modules, with the repo's own "
+            "tests removed. Pass rate = passed / tests that ran.\n")
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(description="Evaluate TestPilot vs a one-shot baseline.")
+    p.add_argument("repos", nargs="*", help="repo names from repos.json, or 'all'")
+    p.add_argument("--provider", choices=PROVIDERS, default="gemini")
+    p.add_argument("--model")
+    p.add_argument("--method", choices=("both", "agent", "baseline"), default="both")
+    p.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST,
+                   help=f"US dollars per repo per method (default {DEFAULT_MAX_COST})")
+    p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
+    p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto")
+    p.add_argument("--verbose", action="store_true", help="print every agent step")
+    p.add_argument("--list", action="store_true")
+    p.add_argument("--table", action="store_true", help="print the results table and exit")
+    args = p.parse_args(argv)
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
+
+    repos = load_repos()
+    if args.list:
+        for r in repos:
+            print(f"{r['name']:<12} {r['url']} @ {r['tag']}")
+        return 0
+    if args.table or not args.repos:
+        table = results_table()
+        print(table)
+        if RESULTS.exists():
+            (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")
+        return 0
+
+    names = [r["name"] for r in repos] if args.repos == ["all"] else args.repos
+    unknown = [n for n in names if n not in {r["name"] for r in repos}]
+    if unknown:
+        print(f"Unknown repo(s): {', '.join(unknown)}. Use --list to see them.", file=sys.stderr)
+        return 2
+
+    try:
+        require_key(args.provider, load_env_file())
+        runner = make_runner(args.sandbox, warn=lambda m: print(m, file=sys.stderr))
+        if isinstance(runner, DockerRunner):
+            runner.ensure_image()
+    except (MissingKeyError, SandboxError) as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+    provider = make_provider(args.provider, args.model)
+    methods = ["baseline", "agent"] if args.method == "both" else [args.method]
+
+    for name in names:
+        repo = next(r for r in repos if r["name"] == name)
+        for method in methods:
+            run_method(method, repo, provider, runner, args.max_cost,
+                       not args.no_mutation, args.verbose)
+
+    table = results_table()
+    (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")
+    print("\n" + table)
+    return 0
+
+
 if __name__ == "__main__":
-    raise SystemExit("run_eval.py is not implemented yet (Week 5).")
+    raise SystemExit(main())

@@ -38,12 +38,13 @@ class AnthropicProvider(LLMProvider):
             model=self.model,
             max_tokens=self.max_tokens,
             system=self.system,
-            tools=self.tools,
             messages=self.messages,
             # If a safety classifier declines, the server retries on a fallback model.
             betas=[FALLBACK_BETA],
             fallbacks="default",
         )
+        if self.tools:
+            kwargs["tools"] = self.tools
         if self.effort:
             kwargs["output_config"] = {"effort": self.effort}
         response = self.client.beta.messages.create(**kwargs)

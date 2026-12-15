@@ -1,0 +1,67 @@
+"""run_eval end to end on the practice repo, with a fake LLM (no network, no cost)."""
+
+import json
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "evals"))
+import run_eval  # noqa: E402
+
+from harness.providers.base import LLMProvider, LLMTurn, ToolCall  # noqa: E402
+from harness.sandbox import LocalRunner  # noqa: E402
+
+PRACTICE = Path(__file__).resolve().parent.parent / "examples" / "practice_repo"
+GOOD = "from calculator import add, divide\n\ndef test_add():\n    assert add(2, 3) == 5\n\n" \
+       "def test_divide():\n    assert divide(9, 3) == 3\n"
+SLOPPY = "from calculator import add\n\ndef test_add():\n    assert add(2, 3) == 6\n"
+
+
+class FakeLLM(LLMProvider):
+    name, model = "fake", "gemini-3.5-flash-lite"
+
+    def start(self, system, user, tools):
+        self.tools, self.user, self.step = tools, user, 0
+
+    def next_turn(self):
+        self.step += 1
+        if not self.tools:  # baseline: one answer with code, one wrong test
+            return LLMTurn(f"```python\n{SLOPPY}```", [], 1000, 200, "stop")
+        path = re.search(r"NEW file `([^`]+)`", self.user).group(1)
+        if self.step == 1 and "calculator" in path:
+            return LLMTurn("", [ToolCall("c1", "write_test_file", {"path": path, "content": GOOD})],
+                           1000, 200, "tool_calls")
+        return LLMTurn("done", [], 500, 50, "stop")
+
+    def add_tool_results(self, results):
+        pass
+
+
+@pytest.fixture
+def eval_env(tmp_path, monkeypatch):
+    monkeypatch.setattr(run_eval, "RESULTS", tmp_path / "results")
+    monkeypatch.setattr(run_eval, "WORKSPACES", tmp_path / "ws")
+    monkeypatch.setattr(run_eval, "ensure_clone", lambda repo: PRACTICE)
+    return tmp_path
+
+
+def test_baseline_and_agent_results(eval_env):
+    repo = {"name": "practice", "tag": "local", "mutate": []}
+    runner = LocalRunner()
+    base = run_eval.run_method("baseline", repo, FakeLLM(), runner, 0.25, False, False)
+    agent = run_eval.run_method("agent", repo, FakeLLM(), runner, 0.25, False, False)
+
+    assert base["pass_rate"] < 100 and base["failed"] >= 1       # one-shot tests aren't checked
+    assert agent["pass_rate"] == 100 and agent["tests"] == 2
+    assert agent["coverage"] > 0
+    assert base["llm_calls"] == 2                                  # one call per module
+    assert base["cost_usd"] == pytest.approx(2 * (1000 * 0.30 + 200 * 2.50) / 1e6)
+    saved = json.loads((eval_env / "results" / "practice__agent.json").read_text())
+    assert saved["coverage"] == agent["coverage"]
+
+    table = run_eval.results_table()
+    assert "| practice | baseline |" in table and "| practice | agent |" in table
+    assert "Baseline:" in table and "TestPilot:" in table
+    assert not any(PRACTICE.joinpath("tests").glob("*.py"))       # original repo untouched

@@ -3,7 +3,8 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 4 done.** It finds untested functions with `ast` + coverage, sends the model only
+> Status: **Week 5 done (evaluation harness).** Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
+> Week 4: It finds untested functions with `ast` + coverage, sends the model only
 > the code it needs, runs tests in a locked-down Docker container, keeps only tests that pass **and**
 > add coverage, and prints the cost per module in $ and ₹. Evals come in Week 5.
 
@@ -47,6 +48,26 @@ Every model call records tokens and cost. The run ends with a table per module i
 rupees, and the JSON log in `runs/` has per-call and per-module costs. `--max-cost 0.25` stops the
 run when it has spent $0.25. Prices live in `harness/pricing.py`; override them with
 `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`, and the rupee rate with `USD_TO_INR`, in `.env`.
+
+### Evaluation (`evals/run_eval.py`)
+
+Five small, dependency-free open-source repos, pinned to release tags (`evals/repos.json`):
+tinydb, inflection, semver, parse, schedule. Each repo is tested **from scratch** (its own tests
+removed) by two methods on the same modules:
+
+- **baseline**: ask the LLM once per module (whole file in, test file out); no tools, no runs, no repair
+- **agent**: TestPilot (planner, minimal context, sandboxed runs, self-repair, quality filters)
+
+Measured: coverage, number of tests, pass rate, mutation score (`mutmut`, run inside the Docker
+sandbox on a few modules), LLM calls, cost in $ and ₹, and time. Each repo has a cost cap
+(default $0.25 per method).
+
+```bash
+python evals/run_eval.py --list
+python evals/run_eval.py tinydb --provider gemini     # one repo at a time
+python evals/run_eval.py all --provider gemini        # all five
+python evals/run_eval.py --table                      # rebuild evals/results/RESULTS.md
+```
 
 ### Quality control (`harness/quality.py`, `harness/curator.py`)
 
@@ -128,7 +149,8 @@ testgen-agent/
 │   ├── curator.py        # keep tests that pass AND add coverage
 │   └── context.py        # Week 4: code context selection
 ├── sandbox/Dockerfile    # image tests run in
-├── evals/                # Week 5: repos.json, run_eval.py
+├── evals/                # repos.json, run_eval.py, results/
+│                         # (harness/baseline.py is the one-shot comparison)
 ├── examples/practice_repo/   # calculator.py + string_utils.py, no tests
 ├── tests/                # tests for the harness itself
 ├── docs/notes.md         # problems hit + what I learned
@@ -142,5 +164,5 @@ testgen-agent/
 - [x] Week 2: pytest-json-report, pytest-cov, Docker sandbox
 - [x] Week 3: self-repair, quality filters for useless tests
 - [x] Week 4: AST-based context selection, cost tracking
-- [ ] Week 5: evaluation on 5 repos vs. a one-shot baseline
+- [x] Week 5: evaluation on 5 repos vs. a one-shot baseline
 - [ ] Week 6: polished CLI, results, demo

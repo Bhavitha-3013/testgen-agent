@@ -81,8 +81,9 @@ class OpenAICompatibleProvider(LLMProvider):
 
     def next_turn(self) -> LLMTurn:
         self.compact_history()
+        kwargs = {"tools": self.tools} if self.tools else {}  # tools=[] is rejected by some APIs
         response = self.client.chat.completions.create(
-            model=self.model, messages=self.messages, tools=self.tools)
+            model=self.model, messages=self.messages, **kwargs)
         choice = response.choices[0]
         msg = choice.message
         self.messages.append(msg.model_dump(exclude_none=True))

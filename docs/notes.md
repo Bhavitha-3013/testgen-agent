@@ -59,6 +59,20 @@ Problems I hit and what I learned. These become interview answers.
   turn in full, trim older tool results to 300 chars, replace old written files with a note, and
   report coverage only for the module being worked on.
 
+## Week 5
+
+- **A filter can be too strict.** The tinydb run refused 10 test files. Two false positives: helper
+  checks like `assert_equal(...)` counted as "no assertions", and tests that mock a collaborator
+  (a fake storage) and check how real code used it counted as "everything mocked". Now "everything
+  mocked" means the test never calls real code, and a file keeps its good tests instead of being
+  refused whole.
+- **Compare against the simple thing.** The baseline is "send the module, ask once". If the agent
+  doesn't beat that on coverage, pass rate and mutation score, its extra cost isn't worth it.
+- **Coverage can be gamed; mutation score is harder to fool.** mutmut changes the code (e.g. `<` to
+  `<=`) and checks that some test fails. It doesn't work natively on Windows, so it runs in the
+  same Docker sandbox, on a copy of the repo.
+- **Pin everything.** Repos are pinned to release tags so the numbers can be reproduced.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

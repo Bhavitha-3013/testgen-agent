@@ -54,6 +54,18 @@ def source_files(root: Path) -> list[str]:
     return sorted(files)
 
 
+def select_modules(root: Path, only: list[str] | None = None) -> tuple[dict[str, list[str]], list[str]]:
+    """Return (modules skipped for missing packages, modules left out because of `only`).
+
+    Modules that need packages the sandbox doesn't have can't be tested yet, so they are
+    left out of coverage too, which keeps the numbers honest.
+    """
+    files = source_files(root)
+    skipped = {m: deps for m in files if (deps := missing_dependencies(root, m))}
+    not_selected = [m for m in files if only is not None and m not in only]
+    return skipped, not_selected
+
+
 def _test_file_for(module: str, index: int, toolbox: Toolbox) -> str:
     stem = re.sub(r"[^a-zA-Z0-9]+", "_", module.removesuffix(".py")).strip("_")
     stem = stem.removeprefix("src_")
@@ -67,19 +79,18 @@ def _test_file_for(module: str, index: int, toolbox: Toolbox) -> str:
 
 def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
                 steps_per_batch: int = DEFAULT_STEPS_PER_BATCH,
-                batch_size: int = DEFAULT_BATCH_SIZE, log=print) -> PlanResult:
+                batch_size: int = DEFAULT_BATCH_SIZE, log=print,
+                only: list[str] | None = None) -> PlanResult:
+    """`only`: limit the work (and the coverage numbers) to these modules."""
     root = toolbox.repo_root
-
-    # Modules that need packages the sandbox doesn't have can't be tested yet: leave them
-    # out of coverage too, so the numbers stay honest.
-    skipped = {m: deps for m in source_files(root) if (deps := missing_dependencies(root, m))}
-    toolbox.runner.extra_omit = sorted(skipped)
+    skipped, not_selected = select_modules(root, only)
+    toolbox.runner.extra_omit = sorted(set(skipped) | set(not_selected))
     for module, deps in skipped.items():
         log(f"Skipping {module}: needs {', '.join(deps)} (not installed in the sandbox)")
 
     baseline = toolbox.runner.run(root, ".")
     log(f"Baseline: {baseline.summary()}")
-    plans = find_untested(baseline, root, set(skipped))
+    plans = find_untested(baseline, root, set(skipped) | set(not_selected))
     total = sum(len(p.targets) for p in plans)
     log(f"Found {total} functions with untested lines in {len(plans)} modules.")
 

@@ -10,3 +10,6 @@ runs/
 *.egg-info/
 # tests the agent generates for the practice repo
 examples/practice_repo/tests/
+
+# evaluation clones
+evals/repos/
