@@ -48,7 +48,7 @@ def curate(toolbox: Toolbox) -> CurationResult:
     new_files = [f for f in toolbox.files_written if (root / f).exists()]
     removed: list[tuple[str, str]] = list(toolbox.removed)
 
-    report = runner.run(root, "tests", contexts=True)
+    report = runner.run(root, ".", contexts=True)
 
     # --- which lines each test covers -------------------------------------
     statements = sum(fc.statements for fc in report.files)
@@ -114,6 +114,6 @@ def curate(toolbox: Toolbox) -> CurationResult:
     toolbox.files_written[:] = [f for f in toolbox.files_written if (root / f).exists()]
 
     # --- 3. confirm ----------------------------------------------------------
-    final = runner.run(root, "tests") if (root / "tests").is_dir() else None
+    final = runner.run(root, ".")
     after = final.coverage_percent if final and final.coverage_percent is not None else before
     return CurationResult(round(before, 1), round(after, 1), kept, removed, final)

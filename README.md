@@ -3,9 +3,9 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 3 done.** The agent writes tests, runs them in a locked-down Docker container,
-> repairs its own failures, and the harness keeps only tests that pass **and** add coverage.
-> Cost tracking and evals come in Weeks 4 and 5.
+> Status: **Week 4 done.** It finds untested functions with `ast` + coverage, sends the model only
+> the code it needs, runs tests in a locked-down Docker container, keeps only tests that pass **and**
+> add coverage, and prints the cost per module in $ and ₹. Evals come in Week 5.
 
 ## How it works
 
@@ -28,6 +28,25 @@ tools and logging are hand-built, with no LangChain or CrewAI, so every step is 
 | `read_file` | Returns a file with line numbers | Inside the repo, 50 KB cap |
 | `write_test_file` | Creates `tests/**/test_*.py` | Can never touch source files |
 | `run_tests` | Runs pytest in the sandbox; returns pass/fail counts, each failure's error, coverage per file with uncovered lines | Docker: read-only repo, no network, CPU/memory limits, timeout |
+
+### Whole-repo mode and context selection (`harness/planner.py`, `harness/context.py`)
+
+Without `--target`, TestPilot plans the work itself instead of letting the model read whole files:
+
+1. Runs the existing tests once to get a coverage baseline.
+2. Uses Python's `ast` module to map uncovered lines to the functions they belong to.
+3. For each module, in batches of 5 functions, starts a fresh short conversation whose prompt
+   holds only: the module's imports and import path, the class header and `__init__`, the target
+   function with uncovered lines marked `>>`, and the functions/methods it calls.
+4. Modules that import packages the sandbox doesn't have (e.g. `numpy`) are skipped and left out
+   of coverage, so the numbers stay honest.
+
+### Cost tracking (`harness/tracker.py`, `harness/pricing.py`)
+
+Every model call records tokens and cost. The run ends with a table per module in US dollars and
+rupees, and the JSON log in `runs/` has per-call and per-module costs. `--max-cost 0.25` stops the
+run when it has spent $0.25. Prices live in `harness/pricing.py`; override them with
+`PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`, and the rupee rate with `USD_TO_INR`, in `.env`.
 
 ### Quality control (`harness/quality.py`, `harness/curator.py`)
 
@@ -68,19 +87,24 @@ pip install -r requirements.txt          # add `pip install anthropic` for Claud
 python cli.py --check-docker
 
 # 1. Offline demo (no API key): exercises every tool end to end
-python cli.py examples/practice_repo --provider scripted
+python cli.py examples/practice_repo --provider scripted --target calculator.py:divide
 
 # 2. Real run. Copy .env.example to .env and fill in ONE key, e.g. GEMINI_API_KEY=AIza...
 #    (Windows PowerShell: copy .env.example .env   then: notepad .env)
-python cli.py examples/practice_repo --provider gemini --max-steps 30   # whole repo
+python cli.py examples/practice_repo --provider gemini                  # whole repo
+
+# 3. A real open-source repo (tinydb), ignoring its own tests, with a $0.25 budget
+git clone --depth 1 --branch v4.9.0 https://github.com/msiemens/tinydb ../tinydb
+python cli.py ../tinydb --from-scratch --provider gemini --max-cost 0.25
 python cli.py examples/practice_repo --target calculator.py:divide                      # Claude
 python cli.py examples/practice_repo --target string_utils.py:slugify --provider gemini
 python cli.py examples/practice_repo --target calculator.py:clamp --provider openai --model gpt-4o-mini
 ```
 
 Options: `--model`, `--max-steps` (default 15), `--sandbox auto|docker|local`, `--test-timeout`,
-`--no-curate` (keep every test), `--quiet`, `--log-dir` (default `runs/`). Leave out `--target` to
-test the whole repo. At the end it prints coverage before -> after and a final check of `tests/`.
+`--no-curate` (keep every test), `--max-cost`, `--from-scratch` (work on a copy without the repo's
+tests), `--batch-size`, `--quiet`, `--log-dir` (default `runs/`). Leave out `--target` to test the
+whole repo. At the end it prints coverage before -> after, a final check, and the cost table.
 Exit code is 0 only when a test file was written and its last run passed.
 
 Run the harness's own tests:
@@ -117,6 +141,6 @@ testgen-agent/
 - [x] Week 1: core agent loop, 4 tools, max-step limit, step logging
 - [x] Week 2: pytest-json-report, pytest-cov, Docker sandbox
 - [x] Week 3: self-repair, quality filters for useless tests
-- [ ] Week 4: AST-based context selection, cost tracking
+- [x] Week 4: AST-based context selection, cost tracking
 - [ ] Week 5: evaluation on 5 repos vs. a one-shot baseline
 - [ ] Week 6: polished CLI, results, demo

@@ -1,0 +1,101 @@
+"""Whole-repo mode: find untested functions, then work through them module by module.
+
+For each module the agent gets a fresh, short conversation whose prompt holds only
+the relevant code (see context.py), instead of reading whole files itself.
+"""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from harness.agent_loop import AgentResult, run_agent
+from harness.context import ModulePlan, build_context, find_untested, missing_dependencies
+from harness.providers.base import LLMProvider
+from harness.results import TestReport
+from harness.tools import Toolbox
+from harness.tracker import Tracker
+from harness.workspace import ALWAYS_SKIP, TEST_DIRS, is_test_file
+
+DEFAULT_BATCH_SIZE = 5        # functions per conversation
+DEFAULT_STEPS_PER_BATCH = 12
+
+TASK = """\
+Write pytest unit tests for the functions below from `{module}`. They are not fully covered yet:
+focus on the lines marked >>.
+
+Write them to the NEW file `{test_file}` with write_test_file, then run it with run_tests.
+All the code you need is below; use read_file only if something is missing.
+Import the code as shown in the module header (the repository root is on sys.path).
+
+{context}
+"""
+
+
+@dataclass
+class PlanResult:
+    baseline: TestReport
+    skipped: dict[str, list[str]]           # module -> missing third-party packages
+    plans: list[ModulePlan]
+    runs: list[tuple[str, AgentResult]] = field(default_factory=list)
+    stopped_for_budget: bool = False
+
+
+def source_files(root: Path) -> list[str]:
+    files = []
+    for folder, dirs, names in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in ALWAYS_SKIP and d not in TEST_DIRS
+                   and not d.startswith(".") and not d.endswith(".egg-info")]
+        for n in names:
+            if n.endswith(".py") and not is_test_file(n) and n != "setup.py":
+                files.append(Path(folder, n).relative_to(root).as_posix())
+    return sorted(files)
+
+
+def _test_file_for(module: str, index: int, toolbox: Toolbox) -> str:
+    stem = re.sub(r"[^a-zA-Z0-9]+", "_", module.removesuffix(".py")).strip("_")
+    stem = stem.removeprefix("src_")
+    name = f"tests/test_{stem}{'_' + str(index) if index > 1 else ''}.py"
+    n = index
+    while name in toolbox.existing_tests:
+        n += 1
+        name = f"tests/test_{stem}_{n}.py"
+    return name
+
+
+def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
+                steps_per_batch: int = DEFAULT_STEPS_PER_BATCH,
+                batch_size: int = DEFAULT_BATCH_SIZE, log=print) -> PlanResult:
+    root = toolbox.repo_root
+
+    # Modules that need packages the sandbox doesn't have can't be tested yet: leave them
+    # out of coverage too, so the numbers stay honest.
+    skipped = {m: deps for m in source_files(root) if (deps := missing_dependencies(root, m))}
+    toolbox.runner.extra_omit = sorted(skipped)
+    for module, deps in skipped.items():
+        log(f"Skipping {module}: needs {', '.join(deps)} (not installed in the sandbox)")
+
+    baseline = toolbox.runner.run(root, ".")
+    log(f"Baseline: {baseline.summary()}")
+    plans = find_untested(baseline, root, set(skipped))
+    total = sum(len(p.targets) for p in plans)
+    log(f"Found {total} functions with untested lines in {len(plans)} modules.")
+
+    result = PlanResult(baseline, skipped, plans)
+    for plan in plans:
+        batches = [plan.targets[i:i + batch_size] for i in range(0, len(plan.targets), batch_size)]
+        for index, batch in enumerate(batches, 1):
+            if tracker.over_budget:
+                result.stopped_for_budget = True
+                log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
+                return result
+            tracker.module = plan.module
+            test_file = _test_file_for(plan.module, index, toolbox)
+            names = ", ".join(t.qualname for t in batch)
+            log(f"\n=== {plan.module} ({index}/{len(batches)}): {names}")
+            task = TASK.format(module=plan.module, test_file=test_file,
+                               context=build_context(root, batch))
+            result.runs.append((plan.module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
+    return result

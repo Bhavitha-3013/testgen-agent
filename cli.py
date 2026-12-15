@@ -1,8 +1,10 @@
 """TestPilot command line.
 
-    python cli.py examples/practice_repo --target calculator.py:divide
-    python cli.py examples/practice_repo --provider scripted   # offline demo, no API key
-    python cli.py --check-docker                               # is the sandbox ready?
+    python cli.py examples/practice_repo --provider gemini                 # whole repo
+    python cli.py examples/practice_repo --target calculator.py:divide     # one function
+    python cli.py path/to/repo --from-scratch --max-cost 0.05              # real repo, ignore its tests
+    python cli.py examples/practice_repo --provider scripted               # offline demo, no API key
+    python cli.py --check-docker                                           # is the sandbox ready?
 """
 
 from __future__ import annotations
@@ -11,33 +13,49 @@ import argparse
 import sys
 from pathlib import Path
 
-from harness.env import MissingKeyError, load_env_file, require_key
-from harness.curator import curate
 from harness.agent_loop import DEFAULT_MAX_STEPS, build_task, run_agent
+from harness.curator import curate
+from harness.env import MissingKeyError, load_env_file, require_key
+from harness.planner import DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_planned
+from harness.pricing import fmt_money
 from harness.providers import PROVIDERS, make_provider
 from harness.sandbox import DEFAULT_TIMEOUT, DockerRunner, SandboxError, make_runner
 from harness.tools import Toolbox
 from harness.tracker import Tracker
+from harness.workspace import make_workspace
+
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(prog="testgen", description="Generate unit tests with an LLM agent.")
+    p.add_argument("repo", nargs="?", help="path to the Python repository to test")
+    p.add_argument("--target", help="test only this file or file:function, e.g. calculator.py:divide")
+    p.add_argument("--provider", choices=PROVIDERS, default="anthropic")
+    p.add_argument("--model", help="model id (defaults depend on the provider)")
+    p.add_argument("--max-steps", type=int, default=None,
+                   help=f"steps per conversation (default {DEFAULT_MAX_STEPS} with --target, "
+                        f"{DEFAULT_STEPS_PER_BATCH} per module batch otherwise)")
+    p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE,
+                   help="functions per conversation in whole-repo mode")
+    p.add_argument("--max-cost", type=float, default=None,
+                   help="stop when the LLM cost reaches this many US dollars, e.g. 0.50")
+    p.add_argument("--from-scratch", action="store_true",
+                   help="work on a copy of the repo with its existing tests removed")
+    p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto",
+                   help="where tests run: docker, local (no isolation), or auto (docker if running)")
+    p.add_argument("--test-timeout", type=int, default=DEFAULT_TIMEOUT,
+                   help="seconds before a test run is killed")
+    p.add_argument("--no-curate", action="store_true",
+                   help="keep every test the agent wrote (skip the keep/delete step)")
+    p.add_argument("--check-docker", action="store_true",
+                   help="check Docker and build the sandbox image, then exit")
+    p.add_argument("--log-dir", default="runs", help="where to save the JSON run log")
+    p.add_argument("--quiet", action="store_true", help="only print the final result")
+    p.add_argument("--no-color", action="store_true")
+    return p
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(prog="testgen", description="Generate unit tests with an LLM agent.")
-    parser.add_argument("repo", nargs="?", help="path to the Python repository to test")
-    parser.add_argument("--target", help="file or file:function to test, e.g. calculator.py:divide")
-    parser.add_argument("--provider", choices=PROVIDERS, default="anthropic")
-    parser.add_argument("--model", help="model id (defaults depend on the provider)")
-    parser.add_argument("--max-steps", type=int, default=DEFAULT_MAX_STEPS)
-    parser.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto",
-                        help="where tests run: docker, local (no isolation), or auto (docker if running)")
-    parser.add_argument("--test-timeout", type=int, default=DEFAULT_TIMEOUT,
-                        help="seconds before a test run is killed")
-    parser.add_argument("--no-curate", action="store_true",
-                        help="keep every test the agent wrote (skip the keep/delete step)")
-    parser.add_argument("--check-docker", action="store_true",
-                        help="check Docker and build the sandbox image, then exit")
-    parser.add_argument("--log-dir", default="runs", help="where to save the JSON run log")
-    parser.add_argument("--quiet", action="store_true", help="only print the final result")
-    parser.add_argument("--no-color", action="store_true")
+    parser = build_parser()
     args = parser.parse_args(argv)
 
     # Windows consoles may not be UTF-8: never crash on a character we print.
@@ -57,9 +75,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    if not Path(args.repo).is_dir():
+    repo = Path(args.repo)
+    if not repo.is_dir():
         print(f"Error: repo folder not found: {args.repo}", file=sys.stderr)
         return 2
+    if args.from_scratch:
+        repo = make_workspace(repo, Path(args.log_dir) / "workspaces")
+        print(f"Working on a copy without the repo's tests: {repo}")
+
     try:
         runner = make_runner(args.sandbox, args.test_timeout,
                              warn=lambda msg: print(msg, file=sys.stderr))
@@ -68,14 +91,44 @@ def main(argv: list[str] | None = None) -> int:
     except SandboxError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
-    toolbox = Toolbox(Path(args.repo), runner=runner)
+
+    toolbox = Toolbox(repo, runner=runner)
     provider = make_provider(args.provider, args.model)
-    tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty())
+    tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty(),
+                      model=provider.model, max_cost_usd=args.max_cost)
+    tracker.meta.update(repo=str(repo), provider=provider.name, model=provider.model,
+                        sandbox=runner.name, target=args.target, from_scratch=args.from_scratch)
 
-    result = run_agent(provider, toolbox, build_task(args.target), args.max_steps, tracker)
-    if result.final_message:
-        print(f"\nAgent summary:\n{result.final_message}")
+    try:
+        if args.target:
+            result = run_agent(provider, toolbox, build_task(args.target),
+                               args.max_steps or DEFAULT_MAX_STEPS, tracker)
+            if result.final_message:
+                print(f"\nAgent summary:\n{result.final_message}")
+            agent_ok = result.success
+        else:
+            plan = run_planned(provider, toolbox, tracker,
+                               steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
+                               batch_size=args.batch_size, log=print)
+            tracker.meta["plan"] = {
+                "baseline": plan.baseline.summary(),
+                "skipped_modules": plan.skipped,
+                "targets": [t.label for p in plan.plans for t in p.targets],
+                "stopped_for_budget": plan.stopped_for_budget,
+            }
+            result = plan.runs[-1][1] if plan.runs else None
+            agent_ok = bool(toolbox.files_written)
+    except SandboxError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
 
+    code = finish(args, toolbox, runner, tracker, agent_ok)
+    log_path = tracker.save(Path(args.log_dir), result or _empty_result())
+    print(f"\nRun log: {log_path}")
+    return code
+
+
+def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool) -> int:
     curation = None
     if not args.no_curate and toolbox.files_written:
         print("\nChecking which tests to keep (must pass AND add coverage)...")
@@ -83,6 +136,8 @@ def main(argv: list[str] | None = None) -> int:
             curation = curate(toolbox)
         except SandboxError as exc:
             print(f"Curation failed: {exc}", file=sys.stderr)
+
+    print("\n" + "=" * 60)
     if curation:
         tracker.meta["curation"] = {
             "coverage_before": curation.coverage_before, "coverage_after": curation.coverage_after,
@@ -95,19 +150,26 @@ def main(argv: list[str] | None = None) -> int:
         if toolbox.rejected_writes:
             print(f"  {toolbox.rejected_writes} test file(s) were rejected while writing (no real asserts)")
         print(f"\nCoverage: {curation.coverage_before:.0f}% -> {curation.coverage_after:.0f}%")
-        print(f"Final check of tests/ ({runner.name}): {curation.final_report.summary()}")
-    elif (toolbox.repo_root / "tests").is_dir():
+        print(f"Final check ({runner.name}): {curation.final_report.summary()}")
+    else:
         try:
-            final = runner.run(toolbox.repo_root, "tests")
-            print(f"\nFinal check of tests/ ({runner.name}): {final.summary()}")
+            final = runner.run(toolbox.repo_root, ".")
+            print(f"Final check ({runner.name}): {final.summary()}")
         except SandboxError as exc:
-            print(f"\nFinal check failed: {exc}", file=sys.stderr)
+            print(f"Final check failed: {exc}", file=sys.stderr)
 
-    log_path = tracker.save(Path(args.log_dir), result)
-    print(f"\nTokens: {tracker.input_tokens} in / {tracker.output_tokens} out   log: {log_path}")
+    print(f"\nCost summary ({tracker.model}):")
+    print(tracker.cost_table())
+    print(f"Total: {fmt_money(tracker.total_cost_usd)}")
+
     if curation:
         return 0 if curation.ok and curation.kept else 1
-    return 0 if result.success else 1
+    return 0 if agent_ok else 1
+
+
+def _empty_result():
+    from harness.agent_loop import AgentResult
+    return AgentResult("finished", 0, "nothing to test")
 
 
 def check_docker() -> int:

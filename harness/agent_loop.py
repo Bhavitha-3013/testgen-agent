@@ -41,12 +41,14 @@ Rules:
 - Every test must assert something meaningful about behaviour: normal cases, edge cases and errors.
   No `assert True`, no tests without assertions.
 - Keep tests small, independent and deterministic.
+- Tests run in a sandbox: the repository is read-only and there is no network. If code needs to
+  write files, use pytest's `tmp_path` fixture.
 """
 
 
 @dataclass
 class AgentResult:
-    status: str  # "finished" | "max_steps" | "error"
+    status: str  # "finished" | "max_steps" | "budget" | "error"
     steps: int
     final_message: str = ""
     files_written: list[str] = field(default_factory=list)
@@ -86,6 +88,7 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
     tracker = tracker or Tracker(verbose=False)
     tracker.run_started(provider=provider.name, model=provider.model,
                         repo=str(toolbox.repo_root), max_steps=max_steps)
+    tracker.model = tracker.model or provider.model
     provider.start(system_prompt, task, toolbox.specs())
 
     def result(status: str, steps: int, message: str = "", error: str = "") -> AgentResult:
@@ -95,6 +98,10 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
                            None if last is None else last.summary())
 
     for step in range(1, max_steps + 1):
+        if tracker.over_budget:
+            res = result("budget", step - 1, error=f"stopped: reached --max-cost ${tracker.max_cost_usd}")
+            tracker.run_finished(res)
+            return res
         t0 = tracker.step_started(step, max_steps)
         try:
             turn = provider.next_turn()

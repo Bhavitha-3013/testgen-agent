@@ -1,0 +1,62 @@
+from harness.context import build_context, find_untested, import_path, missing_dependencies
+from harness.sandbox import LocalRunner
+
+
+def test_finds_untested_functions_by_module(repo):
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_some.py").write_text(
+        "from calculator import add, divide\n"
+        "def test_add(): assert add(1, 2) == 3\n"
+        "def test_divide(): assert divide(4, 2) == 2\n")
+    report = LocalRunner().run(repo, ".")
+    plans = {p.module: p for p in find_untested(report, repo)}
+    calc = {t.qualname: t for t in plans["calculator.py"].targets}
+    assert "add" not in calc                       # fully covered
+    assert "divide" in calc                        # the b == 0 branch isn't covered
+    assert calc["divide"].missing == [22]
+    assert "slugify" in {t.qualname for t in plans["string_utils.py"].targets}
+    # string_utils has nothing covered, so it comes first
+    assert list(plans)[0] == "string_utils.py"
+
+
+def test_context_is_small_and_marks_missing_lines(repo):
+    report = LocalRunner().run(repo, ".")  # no tests at all
+    plan = next(p for p in find_untested(report, repo) if p.module == "calculator.py")
+    target = next(t for t in plan.targets if t.qualname == "clamp")
+    text = build_context(repo, [target])
+    assert "import it as `calculator`" in text
+    assert "TARGET `clamp`" in text
+    assert ">>  44|     return max(low" in text     # an uncovered line is marked
+    assert "def divide" not in text                # unrelated functions are left out
+    assert len(text) < len((repo / "calculator.py").read_text())
+
+
+def test_context_includes_class_init_and_called_methods(tmp_path):
+    (tmp_path / "shop.py").write_text(
+        "import math\n\n"
+        "def helper(x):\n    return x * 2\n\n"
+        "def unrelated():\n    return 1\n\n"
+        "class Cart:\n    \"\"\"A cart.\"\"\"\n\n"
+        "    def __init__(self):\n        self.items = []\n\n"
+        "    def _price(self, item):\n        return item['p']\n\n"
+        "    def total(self):\n        return helper(sum(self._price(i) for i in self.items))\n")
+    from harness.context import Target
+    text = build_context(tmp_path, [Target("shop.py", "Cart.total", 18, 19, [19])])
+    assert "class Cart" in text and "Cart.__init__" in text
+    assert "called method `Cart._price`" in text
+    assert "called function `helper`" in text
+    assert "unrelated" not in text
+
+
+def test_missing_dependencies(tmp_path):
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "mod.py").write_text(
+        "import os\nimport requests\nfrom pkg import x\nfrom . import y\n"
+        "try:\n    import ujson\nexcept ImportError:\n    ujson = None\n")
+    assert missing_dependencies(tmp_path, "mod.py") == ["requests"]
+
+
+def test_import_path():
+    assert import_path("tinydb/utils.py") == "tinydb.utils"
+    assert import_path("tinydb/__init__.py") == "tinydb"
+    assert import_path("src/pkg/mod.py") == "pkg.mod"

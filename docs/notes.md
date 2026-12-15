@@ -41,6 +41,19 @@ Problems I hit and what I learned. These become interview answers.
   dropping them hurts.
 - **Never touch the user's tests.** Files in `tests/` that existed before the run are read-only.
 
+## Week 4
+
+- **Context is the main cost.** Re-sending whole files every step multiplies tokens. Sending only the
+  target function, its class `__init__`, imports and callees keeps each prompt small, and fresh
+  conversations per module stop the history from growing without limit.
+- **Coverage lines -> functions.** coverage.py gives uncovered line numbers; `ast` gives each
+  function's line range, so mapping one onto the other finds exactly what's untested.
+- **Real repos fight back.** tinydb's `pytest.ini` adds its own `--cov` flags (fixed with
+  `-o addopts=`), a parent folder's `pytest.ini` changed test ids (fixed with `--rootdir=.`), and one
+  module needs `mypy`, which the no-network sandbox doesn't have (detected with `ast`, then skipped).
+- **Money in two currencies.** Prices are per 1M tokens and change often, so they're in one table
+  with `.env` overrides. `--max-cost` stops the run before it overspends.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

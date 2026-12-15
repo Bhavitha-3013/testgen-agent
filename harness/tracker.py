@@ -13,6 +13,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+from harness.pricing import cost_usd, fmt_money, usd_to_inr
+
 PREVIEW_CHARS = 300
 
 
@@ -31,12 +33,18 @@ class StepRecord:
     stop_reason: str
     tool_calls: list[dict] = field(default_factory=list)
     seconds: float = 0.0
+    module: str = ""
+    cost_usd: float | None = 0.0
 
 
 class Tracker:
-    def __init__(self, verbose: bool = True, color: bool = True) -> None:
+    def __init__(self, verbose: bool = True, color: bool = True, model: str = "",
+                 max_cost_usd: float | None = None) -> None:
         self.verbose = verbose
         self.color = color
+        self.model = model
+        self.max_cost_usd = max_cost_usd
+        self.module = ""          # label for the current unit of work (per-module costs)
         self.steps: list[StepRecord] = []
         self.started = time.monotonic()
         self.meta: dict[str, Any] = {}
@@ -50,7 +58,7 @@ class Tracker:
             print(text, flush=True)
 
     def run_started(self, **meta: Any) -> None:
-        self.meta = meta
+        self.meta.update(meta)
         self._print(self._c("1", "TestPilot run") + "  " +
                     "  ".join(f"{k}={v}" for k, v in meta.items()))
 
@@ -60,11 +68,13 @@ class Tracker:
         return time.monotonic()
 
     def model_replied(self, step: int, turn: Any, t0: float) -> StepRecord:
+        cost = cost_usd(self.model, turn.input_tokens, turn.output_tokens) if self.model else None
         record = StepRecord(step, turn.input_tokens, turn.output_tokens,
-                            turn.text, turn.stop_reason, seconds=time.monotonic() - t0)
+                            turn.text, turn.stop_reason, seconds=time.monotonic() - t0,
+                            module=self.module, cost_usd=cost)
         self.steps.append(record)
         self._print(self._c("2", f"  llm: {turn.input_tokens} in / {turn.output_tokens} out "
-                                 f"tokens, stop={turn.stop_reason}"))
+                                 f"tokens, {fmt_money(cost)}, stop={turn.stop_reason}"))
         if turn.text.strip():
             self._print(f"  says: {_preview(turn.text.strip())}")
         return record
@@ -87,6 +97,47 @@ class Tracker:
 
     # ---- totals & log file ---------------------------------------------------
     @property
+    def total_cost_usd(self) -> float | None:
+        costs = [s.cost_usd for s in self.steps]
+        return None if any(c is None for c in costs) else sum(costs)
+
+    @property
+    def over_budget(self) -> bool:
+        total = self.total_cost_usd
+        return self.max_cost_usd is not None and total is not None and total >= self.max_cost_usd
+
+    def cost_by_module(self) -> list[dict]:
+        rows: dict[str, dict] = {}
+        for s in self.steps:
+            row = rows.setdefault(s.module or "(all)", {"module": s.module or "(all)", "calls": 0,
+                                                         "input_tokens": 0, "output_tokens": 0,
+                                                         "cost_usd": 0.0})
+            row["calls"] += 1
+            row["input_tokens"] += s.input_tokens
+            row["output_tokens"] += s.output_tokens
+            row["cost_usd"] = None if row["cost_usd"] is None or s.cost_usd is None \
+                else row["cost_usd"] + s.cost_usd
+        return list(rows.values())
+
+    def cost_table(self) -> str:
+        rate = usd_to_inr()
+        rows = self.cost_by_module()
+        width = max([len(r["module"]) for r in rows] + [6])
+        out = [f"{'module':<{width}}  calls  in tokens  out tokens       USD      INR"]
+        for r in rows + [{"module": "TOTAL", "calls": len(self.steps),
+                          "input_tokens": self.input_tokens, "output_tokens": self.output_tokens,
+                          "cost_usd": self.total_cost_usd}]:
+            usd = r["cost_usd"]
+            money = f"{usd:>9.4f} {usd * rate:>8.2f}" if usd is not None else "  unknown price"
+            out.append(f"{r['module']:<{width}}  {r['calls']:>5}  {r['input_tokens']:>9}  "
+                       f"{r['output_tokens']:>10}  {money}")
+        if self.total_cost_usd is None:
+            out.append(f"(no price known for model '{self.model}': set PRICE_INPUT_PER_M and "
+                       "PRICE_OUTPUT_PER_M in .env)")
+        out.append(f"(₹ at {rate:g} per $; set USD_TO_INR in .env to change)")
+        return "\n".join(out)
+
+    @property
     def input_tokens(self) -> int:
         return sum(s.input_tokens for s in self.steps)
 
@@ -105,8 +156,11 @@ class Tracker:
                 "files_written": result.files_written, "final_message": result.final_message,
             },
             "totals": {"steps": len(self.steps), "input_tokens": self.input_tokens,
-                       "output_tokens": self.output_tokens,
+                       "output_tokens": self.output_tokens, "cost_usd": self.total_cost_usd,
+                       "cost_inr": None if self.total_cost_usd is None
+                       else round(self.total_cost_usd * usd_to_inr(), 4),
                        "seconds": round(time.monotonic() - self.started, 2)},
+            "cost_by_module": self.cost_by_module(),
             "steps": [asdict(s) for s in self.steps],
         }
         path.write_text(json.dumps(payload, indent=2, default=str), encoding="utf-8")

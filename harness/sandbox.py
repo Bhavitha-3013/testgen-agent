@@ -63,6 +63,7 @@ def pytest_args(test_paths: list[str], out: str, contexts: bool = False) -> list
     """
     return [
         *test_paths, "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider",
+        "--rootdir=.", "-o", "addopts=",  # ignore the repo's own pytest options (they may add conflicting flags)
         "--json-report", f"--json-report-file={out}/report.json",
         "--json-report-omit", "log", "streams", "warnings", "keywords",
         "--cov=.", f"--cov-config={out}/.coveragerc",
@@ -76,12 +77,15 @@ class Runner:
 
     def __init__(self, timeout: int = DEFAULT_TIMEOUT) -> None:
         self.timeout = timeout
+        self.extra_omit: list[str] = []  # source files to leave out of coverage
 
     def run(self, repo_root: Path, test_path: str | list[str], contexts: bool = False) -> TestReport:
         paths = [test_path] if isinstance(test_path, str) else list(test_path)
         with tempfile.TemporaryDirectory(prefix="testpilot-") as tmp:
             out_dir = Path(tmp)
-            (out_dir / ".coveragerc").write_text(COVERAGERC, encoding="utf-8")
+            omit = "".join(f"    {p}\n" for p in self.extra_omit)
+            (out_dir / ".coveragerc").write_text(COVERAGERC.replace("    setup.py\n", "    setup.py\n" + omit),
+                                                 encoding="utf-8")
             if os.name != "nt":
                 os.chmod(out_dir, 0o777)  # container user must be able to write reports
             args = pytest_args(paths, self._out_path(out_dir), contexts)
@@ -102,7 +106,8 @@ class LocalRunner(Runner):
 
     def _execute(self, repo_root, args, out_dir):
         env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(repo_root), env.get("PYTHONPATH")]))
+        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(repo_root), str(repo_root / "src"),
+                                                          env.get("PYTHONPATH")]))
         env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
                    COVERAGE_FILE=str(out_dir / ".coverage"))
         cmd = [sys.executable, "-m", "pytest", *args]
@@ -159,7 +164,7 @@ class DockerRunner(Runner):
             "--security-opt", "no-new-privileges", "--cap-drop", "ALL",
             "--mount", f"type=bind,source={repo_root.resolve()},target=/repo,readonly",
             "--mount", f"type=bind,source={out_dir.resolve()},target=/out",
-            "-e", "PYTHONPATH=/repo", "-e", "COVERAGE_FILE=/out/.coverage",
+            "-e", "PYTHONPATH=/repo:/repo/src", "-e", "COVERAGE_FILE=/out/.coverage",
             "-e", "HOME=/tmp",
             "-w", "/repo",
             self.image,
