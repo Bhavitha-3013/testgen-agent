@@ -16,7 +16,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
+import tempfile
 import sys
 import time
 from datetime import datetime, timezone
@@ -30,6 +32,7 @@ from harness.curator import curate  # noqa: E402
 from harness.env import MissingKeyError, load_env_file, require_key  # noqa: E402
 from harness.planner import run_planned, select_modules, source_files  # noqa: E402
 from harness.pricing import usd_to_inr  # noqa: E402
+from harness.quality import remove_tests, split_nodeid  # noqa: E402
 from harness.providers import PROVIDERS, make_provider  # noqa: E402
 from harness.sandbox import DockerRunner, SandboxError, make_runner  # noqa: E402
 from harness.tools import Toolbox  # noqa: E402
@@ -85,7 +88,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     if mutation and repo.get("mutate") and final.total:
         print(f"Mutation testing {', '.join(repo['mutate'])} (can take several minutes)...")
         try:
-            mutation_stats = runner.mutation_test(ws, repo["mutate"])
+            mutation_stats = mutation_on_passing_tests(runner, ws, final, repo["mutate"])
         except SandboxError as exc:
             print(f"  mutation testing failed: {str(exc)[:300]}")
 
@@ -115,11 +118,46 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     return result
 
 
+def mutation_on_passing_tests(runner, ws: Path, report, modules: list[str]) -> dict:
+    """mutmut needs a suite with no failures, so failing tests are left out (in a copy)."""
+    if not report.failures:
+        return runner.mutation_test(ws, modules)
+    with tempfile.TemporaryDirectory(prefix="testpilot-mut-") as tmp:
+        copy = Path(tmp) / "repo"
+        shutil.copytree(ws, copy)
+        failing: dict[str, set[str]] = {}
+        for f in report.failures:
+            file, test = split_nodeid(f.test)
+            failing.setdefault(file, set()).add(test)
+        for file, tests in failing.items():
+            path = copy / file
+            if not path.exists():
+                continue
+            if "" in tests:
+                path.unlink()
+            else:
+                remove_tests(path, tests)
+        print(f"  (left out {sum(len(t) for t in failing.values())} failing tests for mutation testing)")
+        return runner.mutation_test(copy, modules)
+
+
 # ---------------------------------------------------------------------------
 # results table
 # ---------------------------------------------------------------------------
 def _fmt_mut(m: dict | None) -> str:
-    return "n/a" if not m or m.get("score") is None else f"{m['score']:.0f}%"
+    if not m or m.get("score") is None:
+        return "n/a"
+    checked = m.get("checked") or (m.get("total", 0) - m.get("skipped", 0))
+    return f"{m['score']:.0f}% ({m['killed']}/{checked})"
+
+
+def _avg(rows: list[dict], key: str) -> float:
+    return sum(r[key] for r in rows) / len(rows) if rows else 0.0
+
+
+def _avg_mut(rows: list[dict]) -> str:
+    scores = [r["mutation"]["score"] for r in rows if r.get("mutation") and r["mutation"].get("score") is not None]
+    return f"{sum(scores) / len(scores):.0f}%" if scores else "n/a"
 
 
 def results_table() -> str:
@@ -127,13 +165,13 @@ def results_table() -> str:
     if not rows:
         return "No results yet. Run: python evals/run_eval.py tinydb --provider gemini"
     rows.sort(key=lambda r: (r["repo"], r["method"] != "baseline"))
-    lines = ["| Repo | Method | Coverage | Tests | Pass rate | Mutation score | LLM calls | Cost (₹) | Time |",
+    lines = ["| Repo | Method | Mutation score (killed/checked) | Coverage | Tests | Pass rate | LLM calls | Cost (₹) | Time |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
         inr = "?" if r["cost_inr"] is None else f"{r['cost_inr']:.2f}"
         cap = " (cap)" if r.get("hit_cost_limit") else ""
-        lines.append(f"| {r['repo']} | {r['method']} | {r['coverage']:.0f}% | {r['tests']} | "
-                     f"{r['pass_rate']:.0f}% | {_fmt_mut(r['mutation'])} | {r['llm_calls']} | "
+        lines.append(f"| {r['repo']} | {r['method']} | {_fmt_mut(r['mutation'])} | {r['coverage']:.0f}% | "
+                     f"{r['tests']} | {r['pass_rate']:.0f}% | {r['llm_calls']} | "
                      f"{inr}{cap} | {r['seconds']:.0f}s |")
 
     summary = []
@@ -141,23 +179,26 @@ def results_table() -> str:
         mine = [r for r in rows if r["method"] == method]
         if not mine:
             continue
-        cov = sum(r["coverage"] for r in mine) / len(mine)
-        pr = sum(r["pass_rate"] for r in mine) / len(mine)
-        muts = [r["mutation"]["score"] for r in mine if r["mutation"] and r["mutation"].get("score") is not None]
-        mut = f", mutation score {sum(muts) / len(muts):.0f}%" if muts else ""
-        inr = sum(r["cost_inr"] or 0 for r in mine)
-        summary.append(f"- **{method}** ({len(mine)} repos): average coverage {cov:.0f}%, "
-                       f"pass rate {pr:.0f}%{mut}, total cost ₹{inr:.2f}")
-    both = {r["repo"] for r in rows if r["method"] == "agent"} & {r["repo"] for r in rows if r["method"] == "baseline"}
+        summary.append(f"- **{method}** ({len(mine)} repos): mutation score {_avg_mut(mine)}, "
+                       f"coverage {_avg(mine, 'coverage'):.0f}%, pass rate {_avg(mine, 'pass_rate'):.0f}%, "
+                       f"{sum(r['tests'] for r in mine)} tests, cost ₹{sum(r['cost_inr'] or 0 for r in mine):.2f}")
+    both = sorted({r["repo"] for r in rows if r["method"] == "agent"} &
+                  {r["repo"] for r in rows if r["method"] == "baseline"})
     if both:
-        b = [r["coverage"] for r in rows if r["repo"] in both and r["method"] == "baseline"]
-        a = [r["coverage"] for r in rows if r["repo"] in both and r["method"] == "agent"]
-        summary.append(f"\n**Baseline: {sum(b) / len(b):.0f}% coverage → TestPilot: "
-                       f"{sum(a) / len(a):.0f}%** (same {len(both)} repos, from scratch)")
+        b = [r for r in rows if r["repo"] in both and r["method"] == "baseline"]
+        a = [r for r in rows if r["repo"] in both and r["method"] == "agent"]
+        summary.append(
+            f"\n**Mutation score (how many injected bugs the tests catch): baseline {_avg_mut(b)} → "
+            f"TestPilot {_avg_mut(a)}.** Coverage {_avg(b, 'coverage'):.0f}% → {_avg(a, 'coverage'):.0f}%, "
+            f"tests {sum(r['tests'] for r in b)} → {sum(r['tests'] for r in a)}, "
+            f"pass rate {_avg(b, 'pass_rate'):.0f}% → {_avg(a, 'pass_rate'):.0f}% "
+            f"(same {len(both)} repos, from scratch).")
     model = rows[-1]["model"]
     return (f"## Results ({model})\n\n" + "\n".join(lines) + "\n\n" + "\n".join(summary) +
-            "\n\nCoverage and mutation score are measured on the selected modules, with the repo's own "
-            "tests removed. Pass rate = passed / tests that ran.\n")
+            "\n\nMutation score = share of small injected bugs (mutmut) that make at least one test fail; "
+            "it shows whether tests check behaviour, not just run lines. Coverage and mutation score are "
+            "measured on the selected modules with the repo's own tests removed. "
+            "Pass rate = passed / tests that ran.\n")
 
 
 def main(argv: list[str] | None = None) -> int:

@@ -13,6 +13,12 @@ from pathlib import Path
 ALWAYS_SKIP = {".git", ".hg", ".venv", "venv", "env", "__pycache__", ".pytest_cache", ".tox",
                ".mypy_cache", "node_modules", "build", "dist", ".eggs", "htmlcov"}
 TEST_DIRS = {"tests", "test", "testing"}
+# folders and files that aren't library code (Sphinx config, examples, scripts...). They are not
+# tested or measured. docs/conf.py in particular edits sys.path when imported, which can make
+# tests import the wrong copy of the code.
+NON_SOURCE_DIRS = {"docs", "doc", "examples", "example", "benchmarks", "bench", "scripts",
+                   "tools", "ci", ".github"}
+NON_SOURCE_FILES = {"setup.py", "noxfile.py", "fabfile.py", "tasks.py", "conftest.py"}
 
 
 def is_test_file(name: str) -> bool:

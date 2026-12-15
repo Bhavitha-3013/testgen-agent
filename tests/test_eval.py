@@ -63,5 +63,5 @@ def test_baseline_and_agent_results(eval_env):
 
     table = run_eval.results_table()
     assert "| practice | baseline |" in table and "| practice | agent |" in table
-    assert "Baseline:" in table and "TestPilot:" in table
+    assert "baseline" in table and "TestPilot" in table
     assert not any(PRACTICE.joinpath("tests").glob("*.py"))       # original repo untouched

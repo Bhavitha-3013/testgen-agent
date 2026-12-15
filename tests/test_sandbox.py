@@ -46,3 +46,12 @@ def test_docker_timeout(repo):
     (repo / "tests").mkdir()
     (repo / "tests" / "test_slow.py").write_text("import time\ndef test_slow(): time.sleep(60)\n")
     assert DockerRunner(timeout=10).run(repo, "tests").timed_out
+
+
+def test_mutation_stats_without_verdicts_have_no_score():
+    from harness.sandbox import parse_mutation_output
+    out = 'log...\n{\n    "killed": 0,\n    "survived": 0,\n    "no_tests": 0,\n    "total": 32\n}'
+    assert parse_mutation_output(out)["score"] is None
+    out = '{\n    "killed": 9,\n    "survived": 4,\n    "no_tests": 19,\n    "total": 32,\n    "skipped": 0\n}'
+    stats = parse_mutation_output(out)
+    assert stats["score"] == 28.1 and stats["checked"] == 32

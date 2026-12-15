@@ -57,3 +57,11 @@ def test_from_scratch_copy_has_no_tests(repo, tmp_path):
     assert "calculator.py" in names
     assert not names & {"tests", "test_x.py", "test_root.py", ".git"}
     assert (repo / "tests" / "test_x.py").exists()   # original untouched
+
+
+def test_docs_and_scripts_are_not_source(repo):
+    for d in ("docs", "examples"):
+        (repo / d).mkdir()
+        (repo / d / "conf.py").write_text("import sys\nsys.path.insert(0, '..')\n")
+    (repo / "noxfile.py").write_text("")
+    assert source_files(repo) == ["calculator.py", "string_utils.py"]

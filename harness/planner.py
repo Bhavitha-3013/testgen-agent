@@ -17,7 +17,7 @@ from harness.providers.base import LLMProvider
 from harness.results import TestReport
 from harness.tools import Toolbox
 from harness.tracker import Tracker
-from harness.workspace import ALWAYS_SKIP, TEST_DIRS, is_test_file
+from harness.workspace import ALWAYS_SKIP, NON_SOURCE_DIRS, NON_SOURCE_FILES, TEST_DIRS, is_test_file
 
 DEFAULT_BATCH_SIZE = 5        # functions per conversation
 DEFAULT_STEPS_PER_BATCH = 12
@@ -47,9 +47,10 @@ def source_files(root: Path) -> list[str]:
     files = []
     for folder, dirs, names in os.walk(root):
         dirs[:] = [d for d in dirs if d not in ALWAYS_SKIP and d not in TEST_DIRS
+                   and d not in NON_SOURCE_DIRS
                    and not d.startswith(".") and not d.endswith(".egg-info")]
         for n in names:
-            if n.endswith(".py") and not is_test_file(n) and n != "setup.py":
+            if n.endswith(".py") and not is_test_file(n) and n not in NON_SOURCE_FILES:
                 files.append(Path(folder, n).relative_to(root).as_posix())
     return sorted(files)
 

@@ -42,6 +42,12 @@ omit =
     conftest.py
     */conftest.py
     setup.py
+    noxfile.py
+    docs/*
+    doc/*
+    examples/*
+    benchmarks/*
+    scripts/*
 
 [json]
 show_contexts = True
@@ -82,8 +88,11 @@ def parse_mutation_output(output: str) -> dict | None:
         stats = json.loads(output[start:output.rfind("}") + 1])
     except json.JSONDecodeError:
         return None
-    tested = stats.get("total", 0) - stats.get("skipped", 0)
-    stats["score"] = round(100.0 * stats.get("killed", 0) / tested, 1) if tested else None
+    # mutants mutmut actually reached a verdict on; if it's 0, mutmut didn't really run
+    checked = sum(stats.get(k, 0) for k in ("killed", "survived", "no_tests", "timeout", "suspicious",
+                                            "segfault"))
+    stats["checked"] = checked
+    stats["score"] = round(100.0 * stats.get("killed", 0) / checked, 1) if checked else None
     return stats
 
 
@@ -239,8 +248,10 @@ class DockerRunner(Runner):
             subprocess.run(["docker", "kill", name], capture_output=True)
             raise SandboxError(f"mutation testing timed out after {timeout}s") from None
         stats = parse_mutation_output(proc.stdout)
-        if stats is None:
-            raise SandboxError("mutmut failed:\n" + _tail(proc.stdout + proc.stderr, 2000))
+        if stats is None or stats["score"] is None:
+            raise SandboxError("mutmut didn't test any mutants (often a test that changes "
+                               "sys.path or imports a copy of the code):\n" +
+                               _tail(proc.stdout + proc.stderr, 2000))
         return stats
 
     def _execute(self, repo_root, args, out_dir):

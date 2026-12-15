@@ -71,6 +71,14 @@ Problems I hit and what I learned. These become interview answers.
 - **Coverage can be gamed; mutation score is harder to fool.** mutmut changes the code (e.g. `<` to
   `<=`) and checks that some test fails. It doesn't work natively on Windows, so it runs in the
   same Docker sandbox, on a copy of the repo.
+- **A 0% mutation score was a measurement bug.** inflection's `docs/conf.py` does
+  `sys.path.insert(0, '..')`. The baseline wrote a test for it, and importing it made every other test
+  use the *original* code instead of mutmut's mutated copy, so no mutant was ever reached. Fixes:
+  docs/examples/scripts aren't treated as source, and a mutmut run that reaches no verdicts is
+  reported as "n/a" with an error instead of 0%. Lesson: when a number looks too good or too bad,
+  check the measurement before believing it.
+- **Lead with the right metric.** One-shot tests can hit 99% coverage with 74 tests and still catch
+  few bugs. Mutation score measures whether tests check behaviour, so the table leads with it.
 - **Pin everything.** Repos are pinned to release tags so the numbers can be reproduced.
 
 ## Later: project website / demo page checklist
