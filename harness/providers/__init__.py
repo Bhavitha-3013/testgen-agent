@@ -2,12 +2,33 @@
 
 from __future__ import annotations
 
+import logging
+
 from harness.providers.base import LLMProvider, LLMTurn, ToolCall
+
+
+class _RetryNotice(logging.Handler):
+    """Print the SDKs' "Retrying request in N seconds" so waiting doesn't look like a hang."""
+
+    def emit(self, record: logging.LogRecord) -> None:
+        msg = record.getMessage()
+        if "Retrying request" in msg:
+            print(f"  ... API busy or rate-limited, waiting: {msg}", flush=True)
+
+
+def show_retries() -> None:
+    for name in ("openai", "anthropic"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(h, _RetryNotice) for h in logger.handlers):
+            logger.addHandler(_RetryNotice())
+        logger.setLevel(logging.INFO)
+        logger.propagate = False
 
 PROVIDERS = ("anthropic", "openai", "gemini", "scripted")
 
 
 def make_provider(name: str, model: str | None = None) -> LLMProvider:
+    show_retries()
     if name == "anthropic":
         from harness.providers.anthropic_provider import DEFAULT_MODEL, AnthropicProvider
         return AnthropicProvider(model=model or DEFAULT_MODEL)

@@ -39,8 +39,9 @@ class StepRecord:
 
 class Tracker:
     def __init__(self, verbose: bool = True, color: bool = True, model: str = "",
-                 max_cost_usd: float | None = None) -> None:
+                 max_cost_usd: float | None = None, compact: bool = False) -> None:
         self.verbose = verbose
+        self.compact = compact  # one short line per tool call (when not verbose)
         self.color = color
         self.model = model
         self.max_cost_usd = max_cost_usd
@@ -89,6 +90,11 @@ class Tracker:
         self._print(f"  {self._c('33', '→ ' + call.name)}({_preview(args, 120)})")
         mark = self._c("31", "✗ error") if result.is_error else self._c("32", "✓")
         self._print(f"    {mark} {_preview(result.content, 400)}")
+        if self.compact and not self.verbose:
+            first = result.content.strip().splitlines()[0] if result.content.strip() else ""
+            status = "error" if result.is_error else "ok"
+            print(f"    step {record.step}: {call.name} -> {status}: {first[:90]} ({seconds:.0f}s)",
+                  flush=True)
 
     def run_finished(self, result: Any) -> None:
         colour = "1;32" if result.success else "1;31"

@@ -59,3 +59,17 @@ def test_focus_limits_coverage_lines(repo):
     report = LocalRunner().run(repo, "tests")
     text = report.for_agent({"calculator.py"})
     assert "calculator.py:" in text and "string_utils.py" not in text
+
+
+def test_one_slow_test_is_stopped_without_killing_the_run(repo):
+    import time
+    _write(repo, "test_mixed.py",
+           "import time\nfrom calculator import add\n"
+           "def test_sleeps(): time.sleep(60)\n"
+           "def test_fast(): assert add(1, 1) == 2\n")
+    t0 = time.monotonic()
+    report = LocalRunner(timeout=60).run(repo, "tests")
+    assert time.monotonic() - t0 < 40                 # per-test limit (10 s), not 60 s
+    assert not report.timed_out
+    assert (report.passed, report.failed) == (1, 1)
+    assert "Timeout" in report.failures[0].message

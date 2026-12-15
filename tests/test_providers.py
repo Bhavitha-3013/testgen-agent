@@ -122,3 +122,11 @@ def test_openai_history_is_compacted_before_each_call(repo):
     latest_args = json.loads(third[4]["tool_calls"][0]["function"]["arguments"])
     assert latest_args["content"] == big_file
     assert len(json.dumps(third)) < len(json.dumps(sent[1])) + 6000
+
+
+def test_rate_limit_waits_are_printed(capsys):
+    import logging
+    from harness.providers import show_retries
+    show_retries()
+    logging.getLogger("openai._base_client").info("Retrying request in %f seconds (retry %i of %s)", 4.0, 1, 6)
+    assert "waiting: Retrying request in 4.000000 seconds" in capsys.readouterr().out

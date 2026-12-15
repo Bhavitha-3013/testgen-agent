@@ -43,6 +43,9 @@ Rules:
 - Keep tests small, independent and deterministic.
 - Tests run in a sandbox: the repository is read-only and there is no network. If code needs to
   write files, use pytest's `tmp_path` fixture.
+- Never wait for real time: no time.sleep, no loops that wait for a scheduled time. Replace
+  time.sleep / time.time / datetime.now with monkeypatch or unittest.mock instead. Each test is
+  killed after 10 seconds.
 """
 
 

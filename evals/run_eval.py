@@ -67,7 +67,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     skipped, not_selected = select_modules(ws, repo.get("only"))
     runner.extra_omit = sorted(set(skipped) | set(not_selected))
     modules = [m for m in source_files(ws) if m not in skipped and m not in not_selected]
-    tracker = Tracker(verbose=verbose, color=False, model=provider.model, max_cost_usd=max_cost)
+    tracker = Tracker(verbose=verbose, color=False, model=provider.model, max_cost_usd=max_cost,
+                      compact=True)
     started = time.monotonic()
 
     rejected = removed = 0

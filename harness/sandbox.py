@@ -14,6 +14,7 @@ It's a fallback for when Docker isn't installed.
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import os
 import shutil
@@ -26,9 +27,10 @@ from pathlib import Path
 from harness.results import TestReport, parse_reports
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-IMAGE = "testpilot-sandbox:2"  # bump when the Dockerfile changes, so it gets rebuilt
+IMAGE = "testpilot-sandbox:3"  # bump when the Dockerfile changes, so it gets rebuilt
 DOCKERFILE_DIR = PROJECT_ROOT / "sandbox"
-DEFAULT_TIMEOUT = 120
+DEFAULT_TIMEOUT = 120     # whole pytest run
+PER_TEST_TIMEOUT = 10     # one test (pytest-timeout); stops sleeps / endless loops early
 MAX_OUTPUT_CHARS = 4_000
 
 COVERAGERC = """\
@@ -106,7 +108,7 @@ def _tail(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
 
 
 def pytest_args(test_paths: list[str], out: str, contexts: bool = False,
-                src_layout: bool = False) -> list[str]:
+                src_layout: bool = False, per_test_timeout: bool = True) -> list[str]:
     """pytest arguments shared by both runners. `out` is the report folder.
 
     contexts=True records which test covered each line (used to judge each test's value).
@@ -123,6 +125,7 @@ def pytest_args(test_paths: list[str], out: str, contexts: bool = False,
         f"--cov-config={out}/.coveragerc",
         f"--cov-report=json:{out}/coverage.json", "--cov-report=",
         *(["--cov-context=test"] if contexts else []),
+        *([f"--timeout={PER_TEST_TIMEOUT}"] if per_test_timeout else []),
     ]
 
 
@@ -143,7 +146,8 @@ class Runner:
             if os.name != "nt":
                 os.chmod(out_dir, 0o777)  # container user must be able to write reports
             args = pytest_args(paths, self._out_path(out_dir), contexts,
-                               src_layout=(Path(repo_root) / "src").is_dir())
+                               src_layout=(Path(repo_root) / "src").is_dir(),
+                               per_test_timeout=self.has_timeout_plugin)
             exit_code, output, timed_out = self._execute(Path(repo_root), args, out_dir)
             return parse_reports(out_dir, exit_code, _tail(output), timed_out, self.name)
 
@@ -163,6 +167,7 @@ class LocalRunner(Runner):
     """Runs pytest directly on this machine. No isolation."""
 
     name = "local (no sandbox)"
+    has_timeout_plugin = importlib.util.find_spec("pytest_timeout") is not None
 
     def _execute(self, repo_root, args, out_dir):
         env = dict(os.environ)
@@ -183,6 +188,7 @@ class DockerRunner(Runner):
     """Runs pytest inside a locked-down Docker container."""
 
     name = "docker"
+    has_timeout_plugin = True  # installed in the image
 
     def __init__(self, timeout: int = DEFAULT_TIMEOUT, image: str = IMAGE,
                  memory: str = "512m", cpus: str = "1") -> None:

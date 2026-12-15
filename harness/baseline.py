@@ -21,6 +21,7 @@ PROMPT = """\
 Write a complete pytest test file for the Python module below, aiming for high coverage.
 The module is `{module}`; import it as `{import_path}` (the repository root is on sys.path).
 Tests run with no network and a read-only repository; use pytest's tmp_path for files.
+Never sleep or wait for real time in tests; mock time instead (each test is killed after 10 s).
 Reply with only the code, in one ```python block.
 
 ```python

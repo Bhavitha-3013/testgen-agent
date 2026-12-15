@@ -81,6 +81,10 @@ Problems I hit and what I learned. These become interview answers.
   lists never-imported files that live inside packages. `src/` isn't a package, so semver's code was
   invisible and the agent had nothing to do. Fixes: also measure `--cov=src`, and treat any source
   module missing from the report as fully untested.
+- **"It froze" is a feature request for visibility.** The schedule run looked stuck: a generated test
+  could sleep (schedule is all about time), and SDK retries on rate limits are silent. Fixes: each
+  test is killed after 10 s (pytest-timeout), the model is told to mock time, retries print
+  "waiting N seconds", and evals print one line per step.
 - **Lead with the right metric.** One-shot tests can hit 99% coverage with 74 tests and still catch
   few bugs. Mutation score measures whether tests check behaviour, so the table leads with it.
 - **Pin everything.** Repos are pinned to release tags so the numbers can be reproduced.
