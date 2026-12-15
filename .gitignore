@@ -1,0 +1,12 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+.env
+.pytest_cache/
+.coverage
+htmlcov/
+runs/
+*.egg-info/
+# tests the agent generates for the practice repo
+examples/practice_repo/tests/

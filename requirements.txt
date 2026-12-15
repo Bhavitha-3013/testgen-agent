@@ -1,0 +1,5 @@
+pytest>=8.0
+python-dotenv>=1.0
+# LLM providers: install the one you use
+anthropic>=0.70
+openai>=1.50
