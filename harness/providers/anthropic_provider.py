@@ -17,7 +17,7 @@ class AnthropicProvider(LLMProvider):
     def __init__(self, model: str = DEFAULT_MODEL, effort: str | None = "low",
                  max_tokens: int = 16000) -> None:
         # Zero-arg client: picks up ANTHROPIC_API_KEY or an `ant auth login` profile.
-        self.client = anthropic.Anthropic()
+        self.client = anthropic.Anthropic(max_retries=6)
         self.model = model
         self.effort = effort
         self.max_tokens = max_tokens

@@ -65,3 +65,23 @@ def test_baseline_and_agent_results(eval_env):
     assert "| practice | baseline |" in table and "| practice | agent |" in table
     assert "baseline" in table and "TestPilot" in table
     assert not any(PRACTICE.joinpath("tests").glob("*.py"))       # original repo untouched
+
+
+class BrokenLLM(FakeLLM):
+    def next_turn(self):
+        raise RuntimeError("Error code: 429 - quota exceeded")
+
+
+def test_failed_repo_is_flagged_not_averaged(eval_env):
+    runner = LocalRunner()
+    good = {"name": "good", "tag": "x", "mutate": []}
+    bad = {"name": "bad", "tag": "x", "mutate": []}
+    for method in ("baseline", "agent"):
+        run_eval.run_method(method, good, FakeLLM(), runner, 0.25, False, False)
+        r = run_eval.run_method(method, bad, BrokenLLM(), runner, 0.25, False, False)
+        assert r["status"] == "error" and "429" in " ".join(r["problems"])
+        assert "rate limit" in r["problems"][0]
+    table = run_eval.results_table()
+    assert "Not counted in the averages" in table and "bad / agent: error" in table
+    assert "(1 repos, averages)" in table          # only 'good' is averaged
+    assert "same 1 repos" in table

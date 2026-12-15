@@ -33,6 +33,7 @@ Reply with only the code, in one ```python block.
 class BaselineResult:
     files_written: list[str] = field(default_factory=list)
     failed_modules: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
 
 
 def extract_code(text: str) -> str:
@@ -56,8 +57,10 @@ def run_baseline(provider: LLMProvider, repo_root: Path, modules: list[str],
         try:
             turn = provider.next_turn()
         except Exception as exc:  # one failed call shouldn't stop the whole baseline
-            log(f"  {module}: {provider.describe_error(exc)}")
+            message = provider.describe_error(exc)
+            log(f"  {module}: {message}")
             result.failed_modules.append(module)
+            result.errors.append(f"{module}: {message[:500]}")
             continue
         tracker.model_replied(1, turn, t0)
         stem = re.sub(r"[^a-zA-Z0-9]+", "_", module.removesuffix(".py")).strip("_").removeprefix("src_")

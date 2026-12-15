@@ -24,7 +24,8 @@ class OpenAICompatibleProvider(LLMProvider):
                  base_url: str | None = None, name: str = "openai") -> None:
         from openai import OpenAI  # imported lazily so it stays optional
 
-        self.client = OpenAI(api_key=api_key, base_url=base_url)
+        # extra retries: free tiers rate-limit (HTTP 429); the SDK waits and retries for us
+        self.client = OpenAI(api_key=api_key, base_url=base_url, max_retries=6)
         self.model = model
         self.name = name
         self.tools: list[dict] = []

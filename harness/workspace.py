@@ -30,6 +30,10 @@ def make_workspace(repo: Path, dest_root: Path, without_tests: bool = True) -> P
     repo = repo.resolve()
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     dest = (dest_root / f"{repo.name}-{stamp}").resolve()
+    n = 1
+    while dest.exists():  # two copies in the same second
+        n += 1
+        dest = (dest_root / f"{repo.name}-{stamp}-{n}").resolve()
 
     def ignore(folder: str, names: list[str]) -> set[str]:
         skipped = {n for n in names if n in ALWAYS_SKIP or n.endswith(".egg-info")}

@@ -71,15 +71,24 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     started = time.monotonic()
 
     rejected = removed = 0
-    if method == "baseline":
-        run_baseline(provider, ws, modules, tracker)
-    else:
-        toolbox = Toolbox(ws, runner=runner)
-        run_planned(provider, toolbox, tracker, only=repo.get("only"))
-        if toolbox.files_written:
-            curation = curate(toolbox)
-            removed = len(curation.removed)
-        rejected = len(toolbox.rejected_tests)
+    errors: list[str] = []
+    if not modules:
+        errors.append("no source modules found to test")
+    try:
+        if method == "baseline":
+            errors += run_baseline(provider, ws, modules, tracker).errors
+        else:
+            toolbox = Toolbox(ws, runner=runner)
+            plan = run_planned(provider, toolbox, tracker, only=repo.get("only"))
+            errors += [f"{module}: {res.error[:500]}" for module, res in plan.runs
+                       if res.status == "error"]
+            if toolbox.files_written:
+                curation = curate(toolbox)
+                removed = len(curation.removed)
+            rejected = len(toolbox.rejected_tests)
+    except Exception as exc:  # record it and move on to the next repo
+        errors.append(f"crashed: {type(exc).__name__}: {exc}"[:800])
+        print(f"  ERROR: {errors[-1]}")
 
     final = runner.run(ws, ".")
     seconds = time.monotonic() - started  # generation + test runs, not mutation testing
@@ -94,8 +103,19 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
 
     ran = final.passed + final.failed + final.errors
     cost = tracker.total_cost_usd
+    if final.total:
+        status = "ok"
+    elif errors:
+        status = "error"
+        if not tracker.steps:
+            errors.insert(0, "no LLM call succeeded: usually a rate limit or the daily free quota "
+                             "(HTTP 429). Wait a while, then re-run this repo.")
+    else:
+        status = "no tests"
+        errors.append("no tests ran. pytest said:\n" + final.output[-1500:])
     result = {
         "repo": repo["name"], "tag": repo["tag"], "method": method,
+        "status": status, "problems": errors[:20],
         "provider": provider.name, "model": provider.model,
         "modules": modules, "skipped_modules": skipped,
         "coverage": final.coverage_percent or 0.0,
@@ -113,8 +133,10 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
     (RESULTS / f"{repo['name']}__{method}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-    print(f"=> {method}: coverage {result['coverage']:.0f}%, {final.summary()}, "
+    print(f"=> {method}: {status}; coverage {result['coverage']:.0f}%, {final.summary()}, "
           f"cost ${cost or 0:.4f}, {seconds:.0f}s")
+    for e in errors[:3]:
+        print(f"   ! {e[:300]}")
     return result
 
 
@@ -165,31 +187,47 @@ def results_table() -> str:
     if not rows:
         return "No results yet. Run: python evals/run_eval.py tinydb --provider gemini"
     rows.sort(key=lambda r: (r["repo"], r["method"] != "baseline"))
-    lines = ["| Repo | Method | Mutation score (killed/checked) | Coverage | Tests | Pass rate | LLM calls | Cost (₹) | Time |",
-             "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    for r in rows:  # results saved before statuses existed
+        r.setdefault("status", "ok" if r.get("tests") else "no tests")
+        r.setdefault("problems", [])
+    lines = ["| Repo | Method | Status | Mutation score (killed/checked) | Coverage | Tests | Pass rate | LLM calls | Cost (₹) | Time |",
+             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
         inr = "?" if r["cost_inr"] is None else f"{r['cost_inr']:.2f}"
         cap = " (cap)" if r.get("hit_cost_limit") else ""
-        lines.append(f"| {r['repo']} | {r['method']} | {_fmt_mut(r['mutation'])} | {r['coverage']:.0f}% | "
+        lines.append(f"| {r['repo']} | {r['method']} | {r['status']} | {_fmt_mut(r['mutation'])} | {r['coverage']:.0f}% | "
                      f"{r['tests']} | {r['pass_rate']:.0f}% | {r['llm_calls']} | "
                      f"{inr}{cap} | {r['seconds']:.0f}s |")
 
+    # Only repos where BOTH methods produced tests are compared; failed runs are listed, not
+    # averaged in as zeros.
+    ok = {(r["repo"], r["method"]) for r in rows if r["status"] == "ok"}
+    both = sorted({repo for repo, m in ok if (repo, "baseline") in ok and (repo, "agent") in ok})
     summary = []
+    problems = [r for r in rows if r["status"] != "ok"]
+    if problems:
+        summary.append("**Not counted in the averages** (re-run these):")
+        for r in problems:
+            why = (r["problems"][0].splitlines()[0] if r["problems"] else "")[:160]
+            summary.append(f"- {r['repo']} / {r['method']}: {r['status']}. {why}")
+        summary.append("")
     for method in ("baseline", "agent"):
-        mine = [r for r in rows if r["method"] == method]
+        mine = [r for r in rows if r["method"] == method and r["repo"] in both]
         if not mine:
             continue
-        summary.append(f"- **{method}** ({len(mine)} repos): mutation score {_avg_mut(mine)}, "
+        summary.append(f"- **{method}** ({len(mine)} repos, averages): mutation score {_avg_mut(mine)}, "
                        f"coverage {_avg(mine, 'coverage'):.0f}%, pass rate {_avg(mine, 'pass_rate'):.0f}%, "
                        f"{sum(r['tests'] for r in mine)} tests, cost ₹{sum(r['cost_inr'] or 0 for r in mine):.2f}")
-    both = sorted({r["repo"] for r in rows if r["method"] == "agent"} &
-                  {r["repo"] for r in rows if r["method"] == "baseline"})
     if both:
         b = [r for r in rows if r["repo"] in both and r["method"] == "baseline"]
         a = [r for r in rows if r["repo"] in both and r["method"] == "agent"]
+        has_mut = lambda r: bool(r.get("mutation") and r["mutation"].get("score") is not None)  # noqa: E731
+        mut_repos = sorted({r["repo"] for r in b if has_mut(r)} & {r["repo"] for r in a if has_mut(r)})
+        mb = [r for r in b if r["repo"] in mut_repos]
+        ma = [r for r in a if r["repo"] in mut_repos]
         summary.append(
-            f"\n**Mutation score (how many injected bugs the tests catch): baseline {_avg_mut(b)} → "
-            f"TestPilot {_avg_mut(a)}.** Coverage {_avg(b, 'coverage'):.0f}% → {_avg(a, 'coverage'):.0f}%, "
+            f"\n**Mutation score (how many injected bugs the tests catch): baseline {_avg_mut(mb)} → "
+            f"TestPilot {_avg_mut(ma)}** (on {', '.join(mut_repos) or 'no repos yet'}). Coverage {_avg(b, 'coverage'):.0f}% → {_avg(a, 'coverage'):.0f}%, "
             f"tests {sum(r['tests'] for r in b)} → {sum(r['tests'] for r in a)}, "
             f"pass rate {_avg(b, 'pass_rate'):.0f}% → {_avg(a, 'pass_rate'):.0f}% "
             f"(same {len(both)} repos, from scratch).")
