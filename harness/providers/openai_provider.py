@@ -27,11 +27,12 @@ class OpenAICompatibleProvider(LLMProvider):
 
     @classmethod
     def openai(cls, model: str | None = None) -> "OpenAICompatibleProvider":
-        return cls(model or os.getenv("OPENAI_MODEL", "gpt-4o-mini"), name="openai")
+        return cls(model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini", name="openai")
 
     @classmethod
     def gemini(cls, model: str | None = None) -> "OpenAICompatibleProvider":
-        return cls(model or os.getenv("GEMINI_MODEL", "gemini-2.5-flash"),
+        # Pass the Gemini key explicitly; otherwise the OpenAI SDK looks for OPENAI_API_KEY.
+        return cls(model or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash",
                    api_key=os.getenv("GEMINI_API_KEY"), base_url=GEMINI_BASE_URL,
                    name="gemini")
 

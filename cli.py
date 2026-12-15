@@ -10,6 +10,7 @@ import argparse
 import sys
 from pathlib import Path
 
+from harness.env import MissingKeyError, load_env_file, require_key
 from harness.agent_loop import DEFAULT_MAX_STEPS, build_task, run_agent
 from harness.providers import PROVIDERS, make_provider
 from harness.tools import Toolbox
@@ -28,12 +29,21 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--no-color", action="store_true")
     args = parser.parse_args(argv)
 
-    try:
-        from dotenv import load_dotenv
-        load_dotenv()
-    except ImportError:
-        pass
+    # Windows consoles may not be UTF-8: never crash on a character we print.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(errors="replace")
 
+    env_file = load_env_file()
+    try:
+        require_key(args.provider, env_file)
+    except MissingKeyError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 2
+
+    if not Path(args.repo).is_dir():
+        print(f"Error: repo folder not found: {args.repo}", file=sys.stderr)
+        return 2
     toolbox = Toolbox(Path(args.repo))
     provider = make_provider(args.provider, args.model)
     tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty())

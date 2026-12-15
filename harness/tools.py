@@ -223,11 +223,13 @@ class Toolbox:
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.repo_root), env.get("PYTHONPATH")]))
         env["PYTHONDONTWRITEBYTECODE"] = "1"
+        env["PYTHONIOENCODING"] = "utf-8"
         cmd = [sys.executable, "-m", "pytest", self._rel(target) or ".",
                "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider"]
         try:
             proc = subprocess.run(cmd, cwd=self.repo_root, env=env, capture_output=True,
-                                  text=True, timeout=self.test_timeout)
+                                  text=True, encoding="utf-8", errors="replace",
+                                  timeout=self.test_timeout)
         except subprocess.TimeoutExpired:
             self.last_test_run = TestRun(-1, "timeout")
             raise ToolError(f"tests timed out after {self.test_timeout}s") from None

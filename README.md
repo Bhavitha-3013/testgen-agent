@@ -41,7 +41,8 @@ pip install -r requirements.txt
 # 1. Offline demo (no API key): exercises every tool end to end
 python cli.py examples/practice_repo --provider scripted
 
-# 2. Real run. Pick one provider and put its key in .env (see .env.example)
+# 2. Real run. Copy .env.example to .env and fill in ONE key, e.g. GEMINI_API_KEY=AIza...
+#    (Windows PowerShell: copy .env.example .env   then: notepad .env)
 python cli.py examples/practice_repo --target calculator.py:divide                      # Claude
 python cli.py examples/practice_repo --target string_utils.py:slugify --provider gemini
 python cli.py examples/practice_repo --target calculator.py:clamp --provider openai --model gpt-4o-mini
