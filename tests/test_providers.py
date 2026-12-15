@@ -67,3 +67,19 @@ def test_openai_round_trip(repo):
     assert turn.tool_calls[0].arguments == {"path": "calculator.py"}
     provider.add_tool_results([ToolResult("call_9", "read_file", "boom", is_error=True)])
     assert provider.messages[-1] == {"role": "tool", "tool_call_id": "call_9", "content": "ERROR: boom"}
+
+
+def test_openai_404_lists_available_models():
+    provider = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+    provider.model, provider.name = "gemini-2.5-flash", "gemini"
+    provider.client = NS(models=NS(list=lambda: [NS(id="models/gemini-3.5-flash-lite"),
+                                                  NS(id="models/embedding-001")]))
+
+    class NotFound(Exception):
+        status_code = 404
+        body = {"error": {"message": "model not found"}}
+
+    msg = provider.describe_error(NotFound("Error code: 404"))
+    assert "model not found" in msg
+    assert "gemini-3.5-flash-lite" in msg and "embedding" not in msg
+    assert "--model" in msg

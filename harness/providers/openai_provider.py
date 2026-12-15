@@ -12,6 +12,9 @@ from harness.providers.base import LLMProvider, LLMTurn, ToolCall
 from harness.tools import ToolResult, ToolSpec
 
 GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
+# Cheap, current Flash-Lite model. (2.5 models are closed to new users, so they return 404.)
+DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
+DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -27,12 +30,12 @@ class OpenAICompatibleProvider(LLMProvider):
 
     @classmethod
     def openai(cls, model: str | None = None) -> "OpenAICompatibleProvider":
-        return cls(model or os.getenv("OPENAI_MODEL") or "gpt-4o-mini", name="openai")
+        return cls(model or os.getenv("OPENAI_MODEL") or DEFAULT_OPENAI_MODEL, name="openai")
 
     @classmethod
     def gemini(cls, model: str | None = None) -> "OpenAICompatibleProvider":
         # Pass the Gemini key explicitly; otherwise the OpenAI SDK looks for OPENAI_API_KEY.
-        return cls(model or os.getenv("GEMINI_MODEL") or "gemini-2.5-flash",
+        return cls(model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
                    api_key=os.getenv("GEMINI_API_KEY"), base_url=GEMINI_BASE_URL,
                    name="gemini")
 
@@ -68,6 +71,19 @@ class OpenAICompatibleProvider(LLMProvider):
             output_tokens=getattr(usage, "completion_tokens", 0) or 0,
             stop_reason=choice.finish_reason or "",
         )
+
+    def describe_error(self, exc: Exception) -> str:
+        message = super().describe_error(exc)
+        if getattr(exc, "status_code", None) == 404:
+            message += f"\nModel '{self.model}' was not found for your key."
+            try:
+                ids = sorted(m.id.removeprefix("models/") for m in self.client.models.list())
+                chat = [i for i in ids if any(w in i for w in ("flash", "gpt", "pro", "mini"))]
+                message += "\nModels your key can use: " + ", ".join(chat or ids)
+            except Exception:  # listing is only a hint
+                pass
+            message += "\nPick one with --model <name>."
+        return message
 
     def add_tool_results(self, results: list[ToolResult]) -> None:
         for r in results:

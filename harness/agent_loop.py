@@ -86,7 +86,7 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
         try:
             turn = provider.next_turn()
         except Exception as exc:  # network / auth / rate-limit errors end the run cleanly
-            res = result("error", step, error=f"{type(exc).__name__}: {exc}")
+            res = result("error", step, error=provider.describe_error(exc))
             tracker.run_finished(res)
             return res
         record = tracker.model_replied(step, turn, t0)

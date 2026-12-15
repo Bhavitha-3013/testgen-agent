@@ -13,6 +13,9 @@ Problems I hit and what I learned. These become interview answers.
   error so it can correct itself. Only API failures end the run.
 - **A fake LLM makes the loop testable.** `ScriptedProvider` replays tool calls, so the loop has unit
   tests and a free end-to-end demo.
+- **Models disappear.** My first Gemini run got a bare `404`: `gemini-2.5-flash` is closed to new
+  users. Fixes: show the API's error body, and on a 404 list the models the key *can* use.
+  Lesson: never hard-code a model without a way to override it (`--model`, `GEMINI_MODEL`).
 
 ## Later: project website / demo page checklist
 
