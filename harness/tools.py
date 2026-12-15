@@ -11,16 +11,16 @@ Safety rules (enforced here, not trusted to the model):
 from __future__ import annotations
 
 import os
-import subprocess
-import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from harness.results import TestReport
+from harness.sandbox import LocalRunner, Runner, SandboxError
+
 MAX_READ_CHARS = 50_000
 MAX_OUTPUT_CHARS = 6_000
 MAX_LIST_ENTRIES = 300
-TEST_TIMEOUT_SECONDS = 60
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "env", ".pytest_cache",
              "node_modules", ".mypy_cache", ".tox", "build", "dist"}
 
@@ -44,18 +44,6 @@ class ToolError(Exception):
     """Raised by a tool for a problem the model should see and fix."""
 
 
-@dataclass
-class TestRun:
-    __test__ = False  # not a pytest test class
-
-    exit_code: int
-    output: str
-
-    @property
-    def passed(self) -> bool:
-        return self.exit_code == 0
-
-
 def _truncate(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     if len(text) <= limit:
         return text
@@ -68,9 +56,9 @@ class Toolbox:
     """The four tools the agent can use, bound to one repository."""
 
     repo_root: Path
-    test_timeout: int = TEST_TIMEOUT_SECONDS
+    runner: Runner = field(default_factory=LocalRunner)
     files_written: list[str] = field(default_factory=list)
-    last_test_run: TestRun | None = None
+    last_test_run: TestReport | None = None
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -134,7 +122,9 @@ class Toolbox:
             ),
             ToolSpec(
                 "run_tests",
-                "Run pytest on a test file or directory and return the exit code and output.",
+                "Run pytest on a test file or directory (in a sandbox). Returns how many tests passed "
+                "and failed, the error for each failure, and the coverage of each source file "
+                "with the line numbers that are still not covered.",
                 {
                     "type": "object",
                     "properties": {
@@ -220,19 +210,9 @@ class Toolbox:
         target = self._resolve(path)
         if not target.exists():
             raise ToolError(f"'{path}' does not exist")
-        env = dict(os.environ)
-        env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(self.repo_root), env.get("PYTHONPATH")]))
-        env["PYTHONDONTWRITEBYTECODE"] = "1"
-        env["PYTHONIOENCODING"] = "utf-8"
-        cmd = [sys.executable, "-m", "pytest", self._rel(target) or ".",
-               "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider"]
         try:
-            proc = subprocess.run(cmd, cwd=self.repo_root, env=env, capture_output=True,
-                                  text=True, encoding="utf-8", errors="replace",
-                                  timeout=self.test_timeout)
-        except subprocess.TimeoutExpired:
-            self.last_test_run = TestRun(-1, "timeout")
-            raise ToolError(f"tests timed out after {self.test_timeout}s") from None
-        output = (proc.stdout + proc.stderr).strip()
-        self.last_test_run = TestRun(proc.returncode, output)
-        return f"exit_code: {proc.returncode}\n{_truncate(output)}"
+            report = self.runner.run(self.repo_root, self._rel(target) or ".")
+        except SandboxError as exc:
+            raise ToolError(str(exc)) from None
+        self.last_test_run = report
+        return report.for_agent()

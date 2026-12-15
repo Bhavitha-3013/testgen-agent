@@ -17,6 +17,17 @@ Problems I hit and what I learned. These become interview answers.
   users. Fixes: show the API's error body, and on a 404 list the models the key *can* use.
   Lesson: never hard-code a model without a way to override it (`--model`, `GEMINI_MODEL`).
 
+## Week 2
+
+- **Exit codes aren't enough.** "exit 1" doesn't tell the model *which* test failed or why.
+  pytest-json-report gives each failure's node id and error; pytest-cov gives the uncovered lines,
+  so the agent knows what to test next.
+- **Import errors hide in "collectors".** A test file that fails to import has no test results at
+  all, only a failed collector. Without reading those, the run looked like "0 tests" instead of an error.
+- **Sandbox by default.** Read-only mount + `--network none` + resource limits. I proved each rule with
+  a test that tries to break it (write to source, open a socket, sleep forever).
+- **Don't measure the tests.** Coverage must omit `tests/`, or the number goes up just by adding test files.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

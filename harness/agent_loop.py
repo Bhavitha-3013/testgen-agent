@@ -23,8 +23,11 @@ You are TestPilot, an agent that writes pytest unit tests for Python code.
 Work like this:
 1. Look at the repository with list_files and read the source you are testing.
 2. Write a test file with write_test_file. Tests go in tests/, named test_<module>_<thing>.py.
-3. Run it with run_tests. If a test fails because the test is wrong, fix the test and run again.
+3. Run it with run_tests. You get pass/fail counts, the error of each failure, and coverage with
+   the line numbers that are not covered yet.
+   If a test fails because the test is wrong, fix the test and run again.
    If it fails because the source code has a real bug, keep the test, and mention the bug.
+   Use the uncovered lines to add tests for branches you missed.
 4. When the tests run and you are satisfied, reply with a short summary and no tool call.
 
 Rules:
@@ -44,6 +47,7 @@ class AgentResult:
     files_written: list[str] = field(default_factory=list)
     tests_passed: bool | None = None  # result of the last run_tests call, if any
     error: str = ""
+    last_test_summary: str | None = None  # e.g. "5 passed, 2 failed, coverage 63%"
 
     @property
     def success(self) -> bool:
@@ -52,6 +56,8 @@ class AgentResult:
     def summary(self) -> str:
         tests = {None: "tests never run", True: "last test run passed",
                  False: "last test run FAILED"}[self.tests_passed]
+        if self.last_test_summary:
+            tests += f" ({self.last_test_summary})"
         files = ", ".join(self.files_written) or "no test files written"
         extra = f" error: {self.error}" if self.error else ""
         return f"{self.steps} steps; {files}; {tests}.{extra}"
@@ -79,7 +85,8 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
     def result(status: str, steps: int, message: str = "", error: str = "") -> AgentResult:
         last = toolbox.last_test_run
         return AgentResult(status, steps, message, list(toolbox.files_written),
-                           None if last is None else last.passed, error)
+                           None if last is None else last.ok, error,
+                           None if last is None else last.summary())
 
     for step in range(1, max_steps + 1):
         t0 = tracker.step_started(step, max_steps)

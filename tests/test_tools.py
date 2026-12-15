@@ -43,10 +43,9 @@ def test_write_then_run_passing_tests(repo):
     box.write_test_file("tests/test_add.py",
                         "from calculator import add\n\ndef test_add():\n    assert add(2, 3) == 5\n")
     out = box.run_tests("tests/test_add.py")
-    assert out.startswith("exit_code: 0")
-    assert "1 passed" in out
+    assert out.startswith("Result: 1 passed, coverage")
     assert box.files_written == ["tests/test_add.py"]
-    assert box.last_test_run.passed
+    assert box.last_test_run.ok
 
 
 def test_run_failing_tests_reports_failure(repo):
@@ -54,9 +53,9 @@ def test_run_failing_tests_reports_failure(repo):
     box.write_test_file("tests/test_bad.py",
                         "from calculator import add\n\ndef test_add():\n    assert add(2, 2) == 5\n")
     out = box.run_tests("tests/")
-    assert out.startswith("exit_code: 1")
-    assert "1 failed" in out
-    assert box.last_test_run.passed is False
+    assert "0 passed, 1 failed" in out
+    assert "assert 4 == 5" in out          # the agent sees the actual error
+    assert box.last_test_run.ok is False
 
 
 def test_unknown_tool_and_bad_arguments(repo):
