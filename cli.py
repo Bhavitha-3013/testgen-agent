@@ -142,13 +142,18 @@ def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool) -> 
         tracker.meta["curation"] = {
             "coverage_before": curation.coverage_before, "coverage_after": curation.coverage_after,
             "kept": curation.kept, "removed": curation.removed,
+            "rejected_at_write": toolbox.rejected_tests,
             "final": curation.final_report.summary() if curation.final_report else None,
         }
         for test, reason in curation.removed:
             print(f"  removed {test}  ({reason})")
         print(f"  kept {len(curation.kept)} new tests")
-        if toolbox.rejected_writes:
-            print(f"  {toolbox.rejected_writes} test file(s) were rejected while writing (no real asserts)")
+        if toolbox.rejected_tests:
+            print(f"  {len(toolbox.rejected_tests)} tests were refused while writing:")
+            for test, why in toolbox.rejected_tests[:10]:
+                print(f"    {test}: {why}")
+            if len(toolbox.rejected_tests) > 10:
+                print(f"    ... {len(toolbox.rejected_tests) - 10} more in the run log")
         print(f"\nCoverage: {curation.coverage_before:.0f}% -> {curation.coverage_after:.0f}%")
         print(f"Final check ({runner.name}): {curation.final_report.summary()}")
     else:

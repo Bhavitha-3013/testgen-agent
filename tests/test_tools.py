@@ -103,3 +103,15 @@ def test_test_that_keeps_failing_is_deleted_after_three_repairs(repo):
     assert "test_bad" not in text and "test_good" in text
     assert box.run_tests("tests/").startswith("Result: 1 passed")
     assert box.removed == [("tests/test_calc.py::test_bad", "still failing after 3 repair attempts")]
+
+
+def test_bad_tests_are_dropped_and_good_ones_kept(repo):
+    box = Toolbox(repo)
+    out = box.write_test_file("tests/test_mix.py",
+                              "from calculator import add\n\n"
+                              "def test_good():\n    assert add(1, 1) == 2\n\n"
+                              "def test_lazy():\n    add(1, 1)\n")
+    assert "Wrote tests/test_mix.py (1 tests)" in out and "test_lazy" in out
+    text = (repo / "tests" / "test_mix.py").read_text()
+    assert "test_good" in text and "test_lazy" not in text
+    assert box.rejected_tests == [("tests/test_mix.py::test_lazy", "no assertions")]

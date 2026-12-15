@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from harness.quality import check_source, remove_tests, split_nodeid
+from harness.quality import check_source, remove_tests, remove_tests_from_source, split_nodeid
 from harness.results import TestReport
 from harness.sandbox import LocalRunner, Runner, SandboxError
 
@@ -66,6 +66,7 @@ class Toolbox:
     failure_counts: dict[str, int] = field(default_factory=dict)  # "file::test" -> failed runs
     removed: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", reason)
     rejected_writes: int = 0
+    rejected_tests: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", why)
     focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
 
     def __post_init__(self) -> None:
@@ -223,16 +224,23 @@ class Toolbox:
         if not tests:
             self.rejected_writes += 1
             raise ToolError("the file contains no test functions (names must start with test_)")
+        note = ""
         if issues:
-            self.rejected_writes += 1
+            self.rejected_tests += [(f"{rel}::{i.test}", i.problem) for i in issues]
             details = "\n".join(f"- {i.test}: {i.problem}" for i in issues)
-            raise ToolError("file NOT written, these tests can't catch bugs:\n" + details +
-                            "\nRewrite them to assert on real return values or exceptions.")
+            if len(issues) == len(tests):
+                self.rejected_writes += 1
+                raise ToolError("file NOT written, none of its tests can catch bugs:\n" + details +
+                                "\nRewrite them to assert on real return values or exceptions.")
+            # keep the good tests, drop only the bad ones
+            content, _ = remove_tests_from_source(content, {i.test for i in issues})
+            note = ("\nThese tests were REMOVED because they can't catch bugs:\n" + details +
+                    "\nIf you rewrite them, assert on real return values or exceptions.")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         if rel not in self.files_written:
             self.files_written.append(rel)
-        return f"Wrote {rel} ({len(content.splitlines())} lines)."
+        return f"Wrote {rel} ({len(tests) - len(issues)} tests).{note}"
 
     def run_tests(self, path: str = "tests/") -> str:
         target = self._resolve(path)

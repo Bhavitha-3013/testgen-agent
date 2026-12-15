@@ -55,7 +55,7 @@ def test_flags_tests_that_cannot_catch_bugs():
     assert len(tests) == 8
     flagged = {i.test: i.problem for i in issues}
     assert set(flagged) == {"test_assert_true", "test_tautology", "test_no_assert", "test_only_mocks"}
-    assert "mock" in flagged["test_only_mocks"]
+    assert "mocked" in flagged["test_only_mocks"]
     assert flagged["test_no_assert"] == "no assertions"
 
 
@@ -88,3 +88,25 @@ def test_remove_last_test_deletes_file(tmp_path):
 def test_split_nodeid():
     assert split_nodeid("tests/test_x.py::TestA::test_b[1-2]|run") == ("tests/test_x.py", "TestA::test_b")
     assert split_nodeid("tests/test_x.py") == ("tests/test_x.py", "")
+
+
+@pytest.mark.parametrize("body", [
+    "from numpy.testing import assert_equal\ndef test_a():\n    assert_equal(f(1), 2)\n",
+    "from helpers import check_result\ndef test_a():\n    check_result(f(1))\n",
+    "import pytest\ndef test_a():\n    pytest.raises(ValueError, f, 1)\n",
+    "def test_a():\n    assert 1 in f()\n",
+    "def test_a():\n    assert not f()\n",
+    # a mocked collaborator, with real code under test, checking the interaction: fine
+    "from unittest.mock import MagicMock\ndef test_a():\n    s = MagicMock()\n"
+    "    db = DB(s)\n    db.close()\n    s.close.assert_called_once()\n",
+    "def test_a(mocker):\n    s = mocker.Mock()\n    DB(s).close()\n    s.close.assert_called_once()\n",
+])
+def test_no_false_positives(body):
+    assert check_source(body)[1] == []
+
+
+def test_only_mocks_with_patch_decorator_flagged():
+    body = ("from unittest.mock import patch, MagicMock\n"
+            "@patch('db.DB')\ndef test_a(fake_db):\n    m = MagicMock()\n    fake_db(m)\n"
+            "    fake_db.assert_called_once_with(m)\n")
+    assert "mocked" in check_source(body)[1][0].problem

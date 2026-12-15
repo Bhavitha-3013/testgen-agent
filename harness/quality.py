@@ -3,7 +3,8 @@
 A test is rejected when it can't catch a bug:
   - it has no assertion at all
   - its assertions are trivial (`assert True`, `assert 1 == 1`, `assert x == x`)
-  - it only checks mocks (everything mocked, nothing real asserted)
+  - everything is mocked: it calls no real code, only mock objects, and checks only the mocks
+    (mocking a collaborator and checking how real code used it is fine)
 
 These rules run in the harness, not in the prompt, so the model can't skip them.
 """
@@ -11,11 +12,15 @@ These rules run in the harness, not in the prompt, so the model can't skip them.
 from __future__ import annotations
 
 import ast
+import builtins
 from dataclasses import dataclass
 from pathlib import Path
 
 MOCK_NAMES = {"Mock", "MagicMock", "AsyncMock", "patch", "mocker", "create_autospec", "PropertyMock"}
 EXPECTATION_CALLS = {"raises", "warns", "deprecated_call", "fail"}  # pytest.raises(...) etc.
+# helper names that by convention assert something (assert_equal, check_result, verify_row, ...)
+CHECK_PREFIXES = ("assert", "check", "verify", "expect")
+BUILTIN_NAMES = set(dir(builtins))
 
 
 @dataclass
@@ -72,14 +77,42 @@ def _is_trivial(test: ast.expr) -> bool:
     return False
 
 
-def _uses_mocks(func: ast.AST) -> bool:
+def _mock_names(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Variable names in the test that hold mock objects."""
+    names = {"mocker", "pytest", "monkeypatch"} | MOCK_NAMES
+
+    def is_mock_call(node) -> bool:
+        return isinstance(node, ast.Call) and _call_name(node) in MOCK_NAMES
+
+    # @patch(...) decorators inject mocks as the trailing parameters
+    patched = sum(1 for d in func.decorator_list if isinstance(d, ast.Call) and _call_name(d) in
+                  {"patch", "object", "dict", "multiple"})
+    params = [a.arg for a in func.args.args if a.arg != "self"]
+    if patched:
+        names.update(params[-patched:])
     for node in ast.walk(func):
-        if isinstance(node, ast.Name) and node.id in MOCK_NAMES:
-            return True
-        if isinstance(node, ast.Attribute) and node.attr in MOCK_NAMES:
-            return True
-        if isinstance(node, ast.arg) and node.arg == "mocker":
-            return True
+        if isinstance(node, ast.Assign) and is_mock_call(node.value):
+            names.update(t.id for t in node.targets if isinstance(t, ast.Name))
+        elif isinstance(node, (ast.With, ast.AsyncWith)):
+            for item in node.items:
+                if is_mock_call(item.context_expr) and isinstance(item.optional_vars, ast.Name):
+                    names.add(item.optional_vars.id)
+    return names
+
+
+def _root_name(expr: ast.expr) -> str | None:
+    while isinstance(expr, (ast.Attribute, ast.Subscript, ast.Call)):
+        expr = expr.func if isinstance(expr, ast.Call) else expr.value
+    return expr.id if isinstance(expr, ast.Name) else None
+
+
+def _calls_real_code(func, mocks: set[str]) -> bool:
+    """True if the test calls anything that isn't a mock, a builtin or a pytest helper."""
+    for node in ast.walk(func):
+        if isinstance(node, ast.Call):
+            root = _root_name(node.func)
+            if root is None or (root not in mocks and root not in BUILTIN_NAMES):
+                return True
     return False
 
 
@@ -95,7 +128,8 @@ def _helper_asserters(tree: ast.Module) -> set[str]:
 
 def check_test(fn: TestFunction, helpers: set[str]) -> str | None:
     """Return a problem description, or None if the test looks meaningful."""
-    real_checks = 0      # asserts on real values, pytest.raises, helper asserters
+    mocks = _mock_names(fn.node)
+    real_checks = 0      # asserts on real values, pytest.raises, assert/check helpers
     trivial = 0
     mock_checks = 0      # mock.assert_called_with(...) and friends
     for node in ast.walk(fn.node):
@@ -108,17 +142,19 @@ def check_test(fn: TestFunction, helpers: set[str]) -> str | None:
             name = _call_name(node)
             if name in EXPECTATION_CALLS or name in helpers:
                 real_checks += 1
-            elif name.startswith("assert_") or name == "assert_called":
-                mock_checks += 1
-            elif name.startswith("assert") and isinstance(node.func, ast.Attribute) \
-                    and isinstance(node.func.value, ast.Name) and node.func.value.id == "self":
-                real_checks += 1                            # unittest self.assertEqual(...)
+            elif name.startswith(CHECK_PREFIXES):
+                if _root_name(node.func) in mocks and isinstance(node.func, ast.Attribute):
+                    mock_checks += 1                        # fake.assert_called_once_with(...)
+                else:
+                    real_checks += 1                        # self.assertEqual, assert_equal, check_x
     if real_checks:
         return None
+    if mock_checks:
+        if _calls_real_code(fn.node, mocks):
+            return None    # real code ran with a mocked collaborator, and the interaction is checked
+        return "everything is mocked: it never calls the real code under test"
     if trivial:
         return "only trivial assertions (like `assert True` or `assert x == x`)"
-    if mock_checks and _uses_mocks(fn.node):
-        return "only checks mocks; it must assert on a real result of the code under test"
     return "no assertions"
 
 
@@ -134,28 +170,33 @@ def check_source(source: str) -> tuple[list[TestFunction], list[Issue]]:
     return tests, issues
 
 
-def remove_tests(path: Path, names: set[str]) -> int:
-    """Delete the named test functions from a file. Returns how many tests remain.
-
-    Deletes the whole file if no tests remain.
-    """
-    source = path.read_text(encoding="utf-8")
+def remove_tests_from_source(source: str, names: set[str]) -> tuple[str, int]:
+    """Return (source without the named tests, number of tests left)."""
     tree = ast.parse(source)
     tests = find_tests(tree)
     lines = source.splitlines(keepends=True)
     for t in sorted((t for t in tests if t.name in names), key=lambda t: t.start, reverse=True):
         del lines[t.start - 1:t.end]
     remaining = len(tests) - sum(1 for t in tests if t.name in names)
-    if remaining == 0:
-        path.unlink()
-        return 0
     new_source = "".join(lines)
     # a class whose only tests were removed would be empty: give it a body
     try:
         ast.parse(new_source)
     except SyntaxError:
         new_source = _fill_empty_classes(new_source)
-    path.write_text(new_source, encoding="utf-8")
+    return new_source, remaining
+
+
+def remove_tests(path: Path, names: set[str]) -> int:
+    """Delete the named test functions from a file. Returns how many tests remain.
+
+    Deletes the whole file if no tests remain.
+    """
+    new_source, remaining = remove_tests_from_source(path.read_text(encoding="utf-8"), names)
+    if remaining == 0:
+        path.unlink()
+    else:
+        path.write_text(new_source, encoding="utf-8")
     return remaining
 
 
