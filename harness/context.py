@@ -90,23 +90,40 @@ def missing_dependencies(repo_root: Path, module_path: str) -> list[str]:
     return missing
 
 
-def find_untested(report: TestReport, repo_root: Path,
-                  skip: set[str] = frozenset()) -> list[ModulePlan]:
-    """Functions with uncovered lines, grouped by module, most uncovered first."""
+def _all_statement_lines(tree: ast.Module) -> list[int]:
+    return sorted({n.lineno for n in ast.walk(tree) if isinstance(n, ast.stmt)})
+
+
+def find_untested(report: TestReport, repo_root: Path, skip: set[str] = frozenset(),
+                  expected: list[str] | None = None) -> list[ModulePlan]:
+    """Functions with uncovered lines, grouped by module, most uncovered first.
+
+    `expected` lists source modules that should be tested; any the coverage report doesn't
+    mention at all (never imported) are treated as fully untested.
+    """
+    missing_by_module = {fc.path: fc.missing_lines for fc in report.files}
+    for module in expected or []:
+        if module not in missing_by_module:
+            try:
+                tree = ast.parse((repo_root / module).read_text(encoding="utf-8"))
+            except (SyntaxError, UnicodeDecodeError, OSError):
+                continue
+            missing_by_module[module] = _all_statement_lines(tree)
+
     plans = []
-    for fc in report.files:
-        if not fc.missing_lines or fc.path in skip:
+    for path, missing_lines in missing_by_module.items():
+        if not missing_lines or path in skip:
             continue
         try:
-            tree = ast.parse((repo_root / fc.path).read_text(encoding="utf-8"))
+            tree = ast.parse((repo_root / path).read_text(encoding="utf-8"))
         except (SyntaxError, UnicodeDecodeError, OSError):
             continue
-        missing = set(fc.missing_lines)
-        plan = ModulePlan(fc.path)
+        missing = set(missing_lines)
+        plan = ModulePlan(path)
         for qualname, node, _cls in _functions(tree):
             lines = sorted(l for l in missing if _start(node) <= l <= node.end_lineno)
             if lines:
-                plan.targets.append(Target(fc.path, qualname, _start(node), node.end_lineno, lines))
+                plan.targets.append(Target(path, qualname, _start(node), node.end_lineno, lines))
         plan.targets.sort(key=lambda t: -len(t.missing))
         if plan.targets:
             plans.append(plan)

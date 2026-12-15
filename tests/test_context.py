@@ -1,5 +1,7 @@
 from harness.context import build_context, find_untested, import_path, missing_dependencies
 from harness.sandbox import LocalRunner
+from pathlib import Path
+PRACTICE_CALC = Path(__file__).resolve().parent.parent / "examples" / "practice_repo" / "calculator.py"
 
 
 def test_finds_untested_functions_by_module(repo):
@@ -60,3 +62,21 @@ def test_import_path():
     assert import_path("tinydb/utils.py") == "tinydb.utils"
     assert import_path("tinydb/__init__.py") == "tinydb"
     assert import_path("src/pkg/mod.py") == "pkg.mod"
+
+
+def test_src_layout_without_tests_is_still_found(tmp_path):
+    import shutil
+    (tmp_path / "src" / "pkg").mkdir(parents=True)
+    shutil.copy(PRACTICE_CALC, tmp_path / "src" / "pkg" / "calc.py")
+    (tmp_path / "src" / "pkg" / "__init__.py").write_text("")
+    report = LocalRunner().run(tmp_path, ".")
+    assert "src/pkg/calc.py" in {f.path for f in report.files}      # --cov=src
+    plans = find_untested(report, tmp_path)
+    assert {t.qualname for t in plans[0].targets} >= {"add", "divide", "clamp"}
+
+
+def test_modules_missing_from_report_count_as_untested(repo):
+    from harness.results import TestReport
+    plans = find_untested(TestReport(exit_code=5), repo, expected=["calculator.py"])
+    assert plans[0].module == "calculator.py"
+    assert "divide" in {t.qualname for t in plans[0].targets}

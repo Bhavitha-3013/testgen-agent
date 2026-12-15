@@ -91,9 +91,12 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
 
     baseline = toolbox.runner.run(root, ".")
     log(f"Baseline: {baseline.summary()}")
-    plans = find_untested(baseline, root, set(skipped) | set(not_selected))
+    plans = find_untested(baseline, root, set(skipped) | set(not_selected),
+                          expected=source_files(root))
     total = sum(len(p.targets) for p in plans)
     log(f"Found {total} functions with untested lines in {len(plans)} modules.")
+    if not plans:
+        log("Nothing to do: no untested functions were found.")
 
     result = PlanResult(baseline, skipped, plans)
     for plan in plans:

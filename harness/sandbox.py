@@ -105,7 +105,8 @@ def _tail(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return text if len(text) <= limit else "...\n" + text[-limit:]
 
 
-def pytest_args(test_paths: list[str], out: str, contexts: bool = False) -> list[str]:
+def pytest_args(test_paths: list[str], out: str, contexts: bool = False,
+                src_layout: bool = False) -> list[str]:
     """pytest arguments shared by both runners. `out` is the report folder.
 
     contexts=True records which test covered each line (used to judge each test's value).
@@ -115,7 +116,11 @@ def pytest_args(test_paths: list[str], out: str, contexts: bool = False) -> list
         "--rootdir=.", "-o", "addopts=",  # ignore the repo's own pytest options (they may add conflicting flags)
         "--json-report", f"--json-report-file={out}/report.json",
         "--json-report-omit", "log", "streams", "warnings", "keywords",
-        "--cov=.", f"--cov-config={out}/.coveragerc",
+        "--cov=.",
+        # coverage only lists never-imported files inside packages; src/ itself isn't one,
+        # so without this a src/ layout repo with no tests looks like it has no code at all
+        *(["--cov=src"] if src_layout else []),
+        f"--cov-config={out}/.coveragerc",
         f"--cov-report=json:{out}/coverage.json", "--cov-report=",
         *(["--cov-context=test"] if contexts else []),
     ]
@@ -137,7 +142,8 @@ class Runner:
                                                  encoding="utf-8")
             if os.name != "nt":
                 os.chmod(out_dir, 0o777)  # container user must be able to write reports
-            args = pytest_args(paths, self._out_path(out_dir), contexts)
+            args = pytest_args(paths, self._out_path(out_dir), contexts,
+                               src_layout=(Path(repo_root) / "src").is_dir())
             exit_code, output, timed_out = self._execute(Path(repo_root), args, out_dir)
             return parse_reports(out_dir, exit_code, _tail(output), timed_out, self.name)
 

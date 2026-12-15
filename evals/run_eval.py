@@ -112,7 +112,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
                              "(HTTP 429). Wait a while, then re-run this repo.")
     else:
         status = "no tests"
-        errors.append("no tests ran. pytest said:\n" + final.output[-1500:])
+        errors.append(f"no tests were written ({final.summary()}). pytest output: "
+                      + " | ".join(final.output.strip().splitlines()[-5:])[-800:])
     result = {
         "repo": repo["name"], "tag": repo["tag"], "method": method,
         "status": status, "problems": errors[:20],

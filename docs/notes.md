@@ -77,6 +77,10 @@ Problems I hit and what I learned. These become interview answers.
   docs/examples/scripts aren't treated as source, and a mutmut run that reaches no verdicts is
   reported as "n/a" with an error instead of 0%. Lesson: when a number looks too good or too bad,
   check the measurement before believing it.
+- **src/ layout looked like "no code".** With no tests, nothing is imported, and coverage.py only
+  lists never-imported files that live inside packages. `src/` isn't a package, so semver's code was
+  invisible and the agent had nothing to do. Fixes: also measure `--cov=src`, and treat any source
+  module missing from the report as fully untested.
 - **Lead with the right metric.** One-shot tests can hit 99% coverage with 74 tests and still catch
   few bugs. Mutation score measures whether tests check behaviour, so the table leads with it.
 - **Pin everything.** Repos are pinned to release tags so the numbers can be reproduced.
