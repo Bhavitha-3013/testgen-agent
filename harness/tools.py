@@ -15,12 +15,14 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from harness.quality import check_source, remove_tests, split_nodeid
 from harness.results import TestReport
 from harness.sandbox import LocalRunner, Runner, SandboxError
 
 MAX_READ_CHARS = 50_000
 MAX_OUTPUT_CHARS = 6_000
 MAX_LIST_ENTRIES = 300
+MAX_REPAIR_ATTEMPTS = 3  # a test may fail this many times after its first failure, then it's deleted
 SKIP_DIRS = {".git", "__pycache__", ".venv", "venv", "env", ".pytest_cache",
              "node_modules", ".mypy_cache", ".tox", "build", "dist"}
 
@@ -57,8 +59,13 @@ class Toolbox:
 
     repo_root: Path
     runner: Runner = field(default_factory=LocalRunner)
+    max_repairs: int = MAX_REPAIR_ATTEMPTS
     files_written: list[str] = field(default_factory=list)
     last_test_run: TestReport | None = None
+    existing_tests: set[str] = field(default_factory=set)   # test files present before the run
+    failure_counts: dict[str, int] = field(default_factory=dict)  # "file::test" -> failed runs
+    removed: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", reason)
+    rejected_writes: int = 0
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -70,6 +77,9 @@ class Toolbox:
             "write_test_file": self.write_test_file,
             "run_tests": self.run_tests,
         }
+        tests_dir = self.repo_root / "tests"
+        if tests_dir.is_dir():
+            self.existing_tests = {self._rel(p) for p in tests_dir.rglob("*") if p.is_file()}
 
     # ---- specs -------------------------------------------------------------
     def specs(self) -> list[ToolSpec]:
@@ -104,9 +114,10 @@ class Toolbox:
             ),
             ToolSpec(
                 "write_test_file",
-                "Create or overwrite a pytest test file. The path must be inside tests/ "
-                "and the file name must start with test_ and end with .py. "
-                "Source files can never be modified.",
+                "Create or overwrite a NEW pytest test file. The path must be inside tests/ "
+                "and the file name must start with test_ and end with .py. Source files and "
+                "test files that existed before this run can't be modified. Files are rejected "
+                "if any test has no assertion, only trivial ones (assert True), or only checks mocks.",
                 {
                     "type": "object",
                     "properties": {
@@ -200,6 +211,22 @@ class Toolbox:
             raise ToolError("test files must be written inside tests/")
         if not (target.name.startswith("test_") and target.suffix == ".py"):
             raise ToolError("test file names must look like test_<something>.py")
+        if rel in self.existing_tests:
+            raise ToolError(f"{rel} is an existing test file and can't be changed; "
+                            "write your tests in a new file")
+        try:
+            tests, issues = check_source(content)
+        except SyntaxError as exc:
+            self.rejected_writes += 1
+            raise ToolError(f"syntax error on line {exc.lineno}: {exc.msg}. File not written.") from None
+        if not tests:
+            self.rejected_writes += 1
+            raise ToolError("the file contains no test functions (names must start with test_)")
+        if issues:
+            self.rejected_writes += 1
+            details = "\n".join(f"- {i.test}: {i.problem}" for i in issues)
+            raise ToolError("file NOT written, these tests can't catch bugs:\n" + details +
+                            "\nRewrite them to assert on real return values or exceptions.")
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(content, encoding="utf-8")
         if rel not in self.files_written:
@@ -215,4 +242,35 @@ class Toolbox:
         except SandboxError as exc:
             raise ToolError(str(exc)) from None
         self.last_test_run = report
-        return report.for_agent()
+        notes = self._enforce_repair_limit(report)
+        return report.for_agent() + ("\n\n" + "\n".join(notes) if notes else "")
+
+    def _enforce_repair_limit(self, report: TestReport) -> list[str]:
+        """Count failures of the agent's own tests; delete tests that keep failing."""
+        to_remove: dict[str, set[str]] = {}
+        notes = []
+        for failure in report.failures:
+            file, test = split_nodeid(failure.test)
+            if file not in self.files_written:
+                continue
+            key = f"{file}::{test}" if test else file
+            self.failure_counts[key] = self.failure_counts.get(key, 0) + 1
+            if self.failure_counts[key] > self.max_repairs:
+                to_remove.setdefault(file, set()).add(test)
+        for file, tests in to_remove.items():
+            path = self.repo_root / file
+            if not path.exists():
+                continue
+            if "" in tests:  # the file itself keeps failing to import
+                path.unlink()
+                left = 0
+            else:
+                left = remove_tests(path, tests)
+            for test in sorted(tests):
+                label = f"{file}::{test}" if test else file
+                self.removed.append((label, f"still failing after {self.max_repairs} repair attempts"))
+                notes.append(f"DELETED {label}: it failed {self.max_repairs + 1} times. Don't rewrite it; move on.")
+            if left == 0:
+                self.files_written.remove(file)
+                notes.append(f"{file} had no tests left and was deleted.")
+        return notes

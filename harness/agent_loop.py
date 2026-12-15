@@ -22,13 +22,18 @@ You are TestPilot, an agent that writes pytest unit tests for Python code.
 
 Work like this:
 1. Look at the repository with list_files and read the source you are testing.
-2. Write a test file with write_test_file. Tests go in tests/, named test_<module>_<thing>.py.
+2. Write a NEW test file with write_test_file. Tests go in tests/, named test_<module>_<thing>.py.
+   Existing test files are read-only.
 3. Run it with run_tests. You get pass/fail counts, the error of each failure, and coverage with
    the line numbers that are not covered yet.
-   If a test fails because the test is wrong, fix the test and run again.
-   If it fails because the source code has a real bug, keep the test, and mention the bug.
+   If a test fails because the test is wrong, fix the test (rewrite the whole file) and run again.
+   A test that fails more than 3 times is deleted automatically, so fix it carefully or drop it.
+   If a test fails because the source code has a real bug, remove that test and report the bug
+   in your final summary instead. No failing tests may be left behind.
    Use the uncovered lines to add tests for branches you missed.
-4. When the tests run and you are satisfied, reply with a short summary and no tool call.
+4. When the tests pass and you are satisfied, reply with a short summary and no tool call.
+   Afterwards the harness keeps only tests that pass AND cover lines no other test covers,
+   so prefer a few tests that each exercise a different branch over many near-duplicates.
 
 Rules:
 - Never try to modify source files. You can only write inside tests/.
@@ -65,8 +70,9 @@ class AgentResult:
 
 def build_task(target: str | None) -> str:
     if not target:
-        return ("Write pytest unit tests for the Python code in this repository. "
-                "Pick one function that has no tests yet, test it well, and make sure the tests run.")
+        return ("Write pytest unit tests for the Python source code in this repository. "
+                "Cover every module, with one new test file per module, and aim for high coverage. "
+                "Run the tests after writing each file.")
     if ":" in target:
         path, func = target.split(":", 1)
         return (f"Write pytest unit tests for the function `{func}` in `{path}`. "

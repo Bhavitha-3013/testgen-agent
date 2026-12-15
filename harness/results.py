@@ -30,6 +30,13 @@ class FileCoverage:
     path: str
     percent: float
     missing_lines: list[int]
+    executed_lines: list[int] = field(default_factory=list)
+    # line -> test contexts that ran it (only when run with contexts=True)
+    contexts: dict[int, list[str]] = field(default_factory=dict)
+
+    @property
+    def statements(self) -> int:
+        return len(self.missing_lines) + len(self.executed_lines)
 
 
 @dataclass
@@ -159,5 +166,7 @@ def parse_reports(out_dir: Path, exit_code: int, output: str, timed_out: bool = 
                 path.replace("\\", "/"),
                 round(info.get("summary", {}).get("percent_covered", 0.0), 1),
                 info.get("missing_lines", []),
+                info.get("executed_lines", []),
+                {int(k): v for k, v in (info.get("contexts") or {}).items()},
             ))
     return report

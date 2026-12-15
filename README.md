@@ -3,9 +3,9 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 2 done.** The agent writes tests, runs them in a locked-down Docker container,
-> and reads structured results like "5 passed, 2 failed, coverage 63%".
-> Self-repair, quality filters, cost tracking and evals come in Weeks 3 to 5.
+> Status: **Week 3 done.** The agent writes tests, runs them in a locked-down Docker container,
+> repairs its own failures, and the harness keeps only tests that pass **and** add coverage.
+> Cost tracking and evals come in Weeks 4 and 5.
 
 ## How it works
 
@@ -29,6 +29,19 @@ tools and logging are hand-built, with no LangChain or CrewAI, so every step is 
 | `write_test_file` | Creates `tests/**/test_*.py` | Can never touch source files |
 | `run_tests` | Runs pytest in the sandbox; returns pass/fail counts, each failure's error, coverage per file with uncovered lines | Docker: read-only repo, no network, CPU/memory limits, timeout |
 
+### Quality control (`harness/quality.py`, `harness/curator.py`)
+
+The harness, not the prompt, decides which tests survive:
+
+1. **Rejected at write time:** a file is refused if any test has no assertion, only trivial ones
+   (`assert True`, `assert x == x`), or only checks mocks. The model gets the reasons and rewrites it.
+2. **Self-repair, max 3 attempts:** failures go back to the model with the exact error. A test that
+   fails a 4th time is deleted automatically.
+3. **Keep only useful tests:** after the agent finishes, every test runs once with per-test coverage
+   (`--cov-context=test`). Failing tests are deleted, then a greedy pass keeps each test only if it
+   covers lines nothing else covers. Tests that existed before the run are never modified.
+4. A final run confirms nothing fails and prints `Coverage: 0% -> 85%`.
+
 ### The sandbox (`harness/sandbox.py`)
 
 Generated tests are untrusted code, so they run in a throwaway Docker container:
@@ -49,7 +62,7 @@ list of tool calls, for working on the loop with no API key and no cost.
 
 ```bash
 python -m venv .venv && source .venv/bin/activate     # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt          # add `pip install anthropic` for Claude
 
 # 0. Check the Docker sandbox (builds the image on first run)
 python cli.py --check-docker
@@ -59,14 +72,15 @@ python cli.py examples/practice_repo --provider scripted
 
 # 2. Real run. Copy .env.example to .env and fill in ONE key, e.g. GEMINI_API_KEY=AIza...
 #    (Windows PowerShell: copy .env.example .env   then: notepad .env)
+python cli.py examples/practice_repo --provider gemini --max-steps 30   # whole repo
 python cli.py examples/practice_repo --target calculator.py:divide                      # Claude
 python cli.py examples/practice_repo --target string_utils.py:slugify --provider gemini
 python cli.py examples/practice_repo --target calculator.py:clamp --provider openai --model gpt-4o-mini
 ```
 
 Options: `--model`, `--max-steps` (default 15), `--sandbox auto|docker|local`, `--test-timeout`,
-`--quiet`, `--log-dir` (default `runs/`). At the end it runs the whole `tests/` folder once and
-prints a line like `Final check of tests/ (docker): 5 passed, 2 failed, coverage 63%`.
+`--no-curate` (keep every test), `--quiet`, `--log-dir` (default `runs/`). Leave out `--target` to
+test the whole repo. At the end it prints coverage before -> after and a final check of `tests/`.
 Exit code is 0 only when a test file was written and its last run passed.
 
 Run the harness's own tests:
@@ -86,6 +100,8 @@ testgen-agent/
 │   ├── tracker.py        # step logs, tokens, JSON run log
 │   ├── sandbox.py        # Docker (or local) test runner
 │   ├── results.py        # pytest-json-report + coverage JSON -> summary
+│   ├── quality.py        # reject no-assert / assert True / mock-only tests
+│   ├── curator.py        # keep tests that pass AND add coverage
 │   └── context.py        # Week 4: code context selection
 ├── sandbox/Dockerfile    # image tests run in
 ├── evals/                # Week 5: repos.json, run_eval.py
@@ -100,7 +116,7 @@ testgen-agent/
 - [x] Week 0: repo scaffold, practice module
 - [x] Week 1: core agent loop, 4 tools, max-step limit, step logging
 - [x] Week 2: pytest-json-report, pytest-cov, Docker sandbox
-- [ ] Week 3: self-repair, quality filters for useless tests
+- [x] Week 3: self-repair, quality filters for useless tests
 - [ ] Week 4: AST-based context selection, cost tracking
 - [ ] Week 5: evaluation on 5 repos vs. a one-shot baseline
 - [ ] Week 6: polished CLI, results, demo

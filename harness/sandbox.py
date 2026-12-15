@@ -41,6 +41,9 @@ omit =
     conftest.py
     */conftest.py
     setup.py
+
+[json]
+show_contexts = True
 """
 
 
@@ -53,14 +56,18 @@ def _tail(text: str, limit: int = MAX_OUTPUT_CHARS) -> str:
     return text if len(text) <= limit else "...\n" + text[-limit:]
 
 
-def pytest_args(test_path: str, out: str) -> list[str]:
-    """pytest arguments shared by both runners. `out` is the report folder."""
+def pytest_args(test_paths: list[str], out: str, contexts: bool = False) -> list[str]:
+    """pytest arguments shared by both runners. `out` is the report folder.
+
+    contexts=True records which test covered each line (used to judge each test's value).
+    """
     return [
-        test_path, "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider",
+        *test_paths, "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider",
         "--json-report", f"--json-report-file={out}/report.json",
         "--json-report-omit", "log", "streams", "warnings", "keywords",
         "--cov=.", f"--cov-config={out}/.coveragerc",
         f"--cov-report=json:{out}/coverage.json", "--cov-report=",
+        *(["--cov-context=test"] if contexts else []),
     ]
 
 
@@ -70,16 +77,21 @@ class Runner:
     def __init__(self, timeout: int = DEFAULT_TIMEOUT) -> None:
         self.timeout = timeout
 
-    def run(self, repo_root: Path, test_path: str) -> TestReport:
+    def run(self, repo_root: Path, test_path: str | list[str], contexts: bool = False) -> TestReport:
+        paths = [test_path] if isinstance(test_path, str) else list(test_path)
         with tempfile.TemporaryDirectory(prefix="testpilot-") as tmp:
             out_dir = Path(tmp)
             (out_dir / ".coveragerc").write_text(COVERAGERC, encoding="utf-8")
             if os.name != "nt":
                 os.chmod(out_dir, 0o777)  # container user must be able to write reports
-            exit_code, output, timed_out = self._execute(Path(repo_root), test_path, out_dir)
+            args = pytest_args(paths, self._out_path(out_dir), contexts)
+            exit_code, output, timed_out = self._execute(Path(repo_root), args, out_dir)
             return parse_reports(out_dir, exit_code, _tail(output), timed_out, self.name)
 
-    def _execute(self, repo_root: Path, test_path: str, out_dir: Path) -> tuple[int, str, bool]:
+    def _out_path(self, out_dir: Path) -> str:
+        return out_dir.as_posix()
+
+    def _execute(self, repo_root: Path, args: list[str], out_dir: Path) -> tuple[int, str, bool]:
         raise NotImplementedError
 
 
@@ -88,12 +100,12 @@ class LocalRunner(Runner):
 
     name = "local (no sandbox)"
 
-    def _execute(self, repo_root, test_path, out_dir):
+    def _execute(self, repo_root, args, out_dir):
         env = dict(os.environ)
         env["PYTHONPATH"] = os.pathsep.join(filter(None, [str(repo_root), env.get("PYTHONPATH")]))
         env.update(PYTHONDONTWRITEBYTECODE="1", PYTHONIOENCODING="utf-8",
                    COVERAGE_FILE=str(out_dir / ".coverage"))
-        cmd = [sys.executable, "-m", "pytest", *pytest_args(test_path, out_dir.as_posix())]
+        cmd = [sys.executable, "-m", "pytest", *args]
         try:
             proc = subprocess.run(cmd, cwd=repo_root, env=env, capture_output=True, text=True,
                                   encoding="utf-8", errors="replace", timeout=self.timeout)
@@ -135,7 +147,10 @@ class DockerRunner(Runner):
                 raise SandboxError("docker build failed:\n" + _tail(proc.stdout + proc.stderr))
         self._image_ready = True
 
-    def command(self, repo_root: Path, test_path: str, out_dir: Path, name: str) -> list[str]:
+    def _out_path(self, out_dir: Path) -> str:
+        return "/out"
+
+    def command(self, repo_root: Path, args: list[str], out_dir: Path, name: str) -> list[str]:
         return [
             "docker", "run", "--rm", "--name", name,
             "--network", "none",
@@ -148,13 +163,13 @@ class DockerRunner(Runner):
             "-e", "HOME=/tmp",
             "-w", "/repo",
             self.image,
-            "python", "-m", "pytest", *pytest_args(test_path, "/out"),
+            "python", "-m", "pytest", *args,
         ]
 
-    def _execute(self, repo_root, test_path, out_dir):
+    def _execute(self, repo_root, args, out_dir):
         self.ensure_image()
         name = f"testpilot-{uuid.uuid4().hex[:12]}"
-        cmd = self.command(repo_root, test_path, out_dir, name)
+        cmd = self.command(repo_root, args, out_dir, name)
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8",
                                   errors="replace", timeout=self.timeout)

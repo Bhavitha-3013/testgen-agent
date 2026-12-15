@@ -28,6 +28,19 @@ Problems I hit and what I learned. These become interview answers.
   a test that tries to break it (write to source, open a socket, sleep forever).
 - **Don't measure the tests.** Coverage must omit `tests/`, or the number goes up just by adding test files.
 
+## Week 3
+
+- **"All tests pass" can be a lie.** `assert True`, no assert at all, or a test that only checks its
+  own mocks always passes. These are caught with Python's `ast` module before the file is written.
+- **Bound the repair loop.** Without a limit the model can rewrite the same broken test forever.
+  After 3 repair attempts the harness deletes the test itself.
+- **Per-test coverage.** `--cov-context=test` records which test ran each line, so one run tells me
+  what each test adds. A greedy pass keeps tests that cover new lines.
+- **Tradeoff I noticed:** line coverage calls `divide(10, 2)` and `divide(-9, 3)` duplicates, even
+  though different inputs can catch different bugs. Mutation testing in Week 5 will measure whether
+  dropping them hurts.
+- **Never touch the user's tests.** Files in `tests/` that existed before the run are read-only.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

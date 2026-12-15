@@ -62,3 +62,44 @@ def test_unknown_tool_and_bad_arguments(repo):
     box = Toolbox(repo)
     assert box.execute("1", "delete_everything", {}).is_error
     assert "Bad arguments" in box.execute("2", "read_file", {"wrong": "x"}).content
+
+
+def test_cheating_tests_are_rejected(repo):
+    box = Toolbox(repo)
+    result = box.execute("1", "write_test_file", {
+        "path": "tests/test_cheat.py",
+        "content": "from calculator import add\n\ndef test_add():\n    add(1, 2)\n    assert True\n"})
+    assert result.is_error and "test_add" in result.content
+    assert not (repo / "tests" / "test_cheat.py").exists()
+    assert box.rejected_writes == 1
+
+
+def test_syntax_errors_are_rejected(repo):
+    result = Toolbox(repo).execute("1", "write_test_file",
+                                   {"path": "tests/test_bad.py", "content": "def test_x(:\n"})
+    assert result.is_error and "syntax error on line 1" in result.content
+
+
+def test_existing_test_files_are_read_only(repo):
+    (repo / "tests").mkdir()
+    (repo / "tests" / "test_mine.py").write_text("def test_mine():\n    assert 1 + 1 == 2\n")
+    result = Toolbox(repo).execute("1", "write_test_file", {
+        "path": "tests/test_mine.py", "content": "def test_x():\n    assert 2 == 1 + 1\n"})
+    assert result.is_error and "existing test file" in result.content
+
+
+def test_test_that_keeps_failing_is_deleted_after_three_repairs(repo):
+    box = Toolbox(repo)
+    box.write_test_file("tests/test_calc.py",
+                        "from calculator import add\n\n"
+                        "def test_good():\n    assert add(1, 1) == 2\n\n"
+                        "def test_bad():\n    assert add(1, 1) == 3\n")
+    for _ in range(3):  # first failure + 2 repairs: still kept
+        out = box.run_tests("tests/")
+        assert "DELETED" not in out
+    out = box.run_tests("tests/")  # 4th failure = 3 repairs used up
+    assert "DELETED tests/test_calc.py::test_bad" in out
+    text = (repo / "tests" / "test_calc.py").read_text()
+    assert "test_bad" not in text and "test_good" in text
+    assert box.run_tests("tests/").startswith("Result: 1 passed")
+    assert box.removed == [("tests/test_calc.py::test_bad", "still failing after 3 repair attempts")]

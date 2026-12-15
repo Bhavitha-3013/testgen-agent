@@ -10,7 +10,7 @@ docker_only = pytest.mark.skipif(not DockerRunner.available(), reason="Docker is
 
 
 def test_docker_command_is_locked_down(tmp_path):
-    cmd = DockerRunner().command(tmp_path, "tests", tmp_path, "testpilot-x")
+    cmd = DockerRunner().command(tmp_path, ["tests"], tmp_path, "testpilot-x")
     joined = " ".join(cmd)
     assert "--network none" in joined
     assert f"source={tmp_path.resolve()},target=/repo,readonly" in joined

@@ -12,6 +12,7 @@ import sys
 from pathlib import Path
 
 from harness.env import MissingKeyError, load_env_file, require_key
+from harness.curator import curate
 from harness.agent_loop import DEFAULT_MAX_STEPS, build_task, run_agent
 from harness.providers import PROVIDERS, make_provider
 from harness.sandbox import DEFAULT_TIMEOUT, DockerRunner, SandboxError, make_runner
@@ -30,6 +31,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="where tests run: docker, local (no isolation), or auto (docker if running)")
     parser.add_argument("--test-timeout", type=int, default=DEFAULT_TIMEOUT,
                         help="seconds before a test run is killed")
+    parser.add_argument("--no-curate", action="store_true",
+                        help="keep every test the agent wrote (skip the keep/delete step)")
     parser.add_argument("--check-docker", action="store_true",
                         help="check Docker and build the sandbox image, then exit")
     parser.add_argument("--log-dir", default="runs", help="where to save the JSON run log")
@@ -70,19 +73,40 @@ def main(argv: list[str] | None = None) -> int:
     tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty())
 
     result = run_agent(provider, toolbox, build_task(args.target), args.max_steps, tracker)
-    log_path = tracker.save(Path(args.log_dir), result)
-
-    print(f"\nTokens: {tracker.input_tokens} in / {tracker.output_tokens} out   log: {log_path}")
     if result.final_message:
         print(f"\nAgent summary:\n{result.final_message}")
 
-    # Final check: run the whole tests/ folder once, the way a CI job would.
-    if (toolbox.repo_root / "tests").is_dir():
+    curation = None
+    if not args.no_curate and toolbox.files_written:
+        print("\nChecking which tests to keep (must pass AND add coverage)...")
+        try:
+            curation = curate(toolbox)
+        except SandboxError as exc:
+            print(f"Curation failed: {exc}", file=sys.stderr)
+    if curation:
+        tracker.meta["curation"] = {
+            "coverage_before": curation.coverage_before, "coverage_after": curation.coverage_after,
+            "kept": curation.kept, "removed": curation.removed,
+            "final": curation.final_report.summary() if curation.final_report else None,
+        }
+        for test, reason in curation.removed:
+            print(f"  removed {test}  ({reason})")
+        print(f"  kept {len(curation.kept)} new tests")
+        if toolbox.rejected_writes:
+            print(f"  {toolbox.rejected_writes} test file(s) were rejected while writing (no real asserts)")
+        print(f"\nCoverage: {curation.coverage_before:.0f}% -> {curation.coverage_after:.0f}%")
+        print(f"Final check of tests/ ({runner.name}): {curation.final_report.summary()}")
+    elif (toolbox.repo_root / "tests").is_dir():
         try:
             final = runner.run(toolbox.repo_root, "tests")
             print(f"\nFinal check of tests/ ({runner.name}): {final.summary()}")
         except SandboxError as exc:
             print(f"\nFinal check failed: {exc}", file=sys.stderr)
+
+    log_path = tracker.save(Path(args.log_dir), result)
+    print(f"\nTokens: {tracker.input_tokens} in / {tracker.output_tokens} out   log: {log_path}")
+    if curation:
+        return 0 if curation.ok and curation.kept else 1
     return 0 if result.success else 1
 
 

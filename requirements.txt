@@ -1,6 +1,5 @@
 pytest>=8.0
 pytest-json-report>=1.5
 pytest-cov>=5.0
-# LLM providers: install the one you use
-anthropic>=0.70
-openai>=1.50
+openai>=1.50          # used for both OpenAI and Gemini
+# For Claude, also run:  pip install anthropic
