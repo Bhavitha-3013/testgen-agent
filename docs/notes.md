@@ -98,6 +98,13 @@ Problems I hit and what I learned. These become interview answers.
 - **Use the metric as feedback.** Surviving mutants are concrete diffs ("if you changed `==` to
   `!=`, no test would fail"), which is exactly the hint a model needs. They go back to the agent,
   and the resulting tests are protected from coverage-based cleanup.
+- **My own cleanup was undoing the work.** Second run: baseline 74% mutation score, TestPilot 58%,
+  with 194 vs 61 tests. Running the pipeline on the practice repo showed why: after the mutant round,
+  the "must add new coverage" rule deleted the *earlier* tests, because the new mutant tests covered
+  the same lines first. Line coverage is the wrong yardstick for "redundant". Now passing tests are
+  kept by default; pruning is opt-in (`--prune-redundant`).
+- **One-shot results are noisy.** The baseline went from 94 to 194 tests between runs on the same
+  repos, so single runs can't show small differences.
 - **Know the leakage.** Showing mutmut's mutants and then scoring with mutmut overlaps; I report it
   as a caveat and keep `--no-kill-mutants` for an apples-to-apples comparison.
 

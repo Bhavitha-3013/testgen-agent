@@ -47,6 +47,8 @@ def build_parser() -> argparse.ArgumentParser:
                    help="seconds before a test run is killed")
     p.add_argument("--no-curate", action="store_true",
                    help="keep every test the agent wrote (skip the keep/delete step)")
+    p.add_argument("--prune-redundant", action="store_true",
+                   help="also delete passing tests that add no new line coverage")
     p.add_argument("--kill-mutants", action="store_true",
                    help="after writing tests, show the agent code changes its tests miss (mutmut, "
                         "needs Docker) so it adds stronger tests; costs extra time and tokens")
@@ -154,7 +156,7 @@ def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool,
     if not args.no_curate and toolbox.files_written:
         print("\nChecking which tests to keep (must pass AND add coverage)...")
         try:
-            curation = curate(toolbox, protect)
+            curation = curate(toolbox, protect, prune_redundant=args.prune_redundant)
         except SandboxError as exc:
             print(f"Curation failed: {exc}", file=sys.stderr)
 

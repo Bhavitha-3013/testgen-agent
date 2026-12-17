@@ -70,7 +70,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     started = time.monotonic()
 
     rejected = removed = 0
-    mutant_info: dict = {}
+    mutant_info: dict = {"modules": {}, "files": [], "tests_kept": 0}
     errors: list[str] = []
     if not modules:
         errors.append("no source modules found to test")
@@ -87,9 +87,11 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
                 curate(toolbox)  # a passing suite first, so mutmut can run
                 mround = kill_mutants(provider, toolbox, tracker, [p.module for p in plan.plans])
                 protect = set(mround.protected_files)
-                mutant_info = mround.modules
+                mutant_info = {"modules": mround.modules, "files": mround.protected_files}
             if toolbox.files_written:
                 curation = curate(toolbox, protect)
+                mutant_info["tests_kept"] = sum(1 for k in curation.kept
+                                                if k.split("::")[0] in protect)
                 removed = len(curation.removed)
             rejected = len(toolbox.rejected_tests)
     except Exception as exc:  # record it and move on to the next repo
@@ -145,6 +147,9 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     (RESULTS / f"{repo['name']}__{method}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"=> {method}: {status}; coverage {result['coverage']:.0f}%, {final.summary()}, "
           f"cost ${cost or 0:.4f}, {seconds:.0f}s")
+    if method == "agent" and result["kill_mutants"]:
+        print(f"   mutant round: {len(mutant_info['modules'])} modules checked, "
+              f"{mutant_info['tests_kept']} mutant-catching tests kept")
     for e in errors[:3]:
         print(f"   ! {e[:300]}")
     return result

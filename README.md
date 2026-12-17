@@ -73,8 +73,7 @@ the next change targets assertion strength. Full table after a rerun: `evals/res
 
 After the normal run, mutmut (in Docker) makes small changes to each module, and up to 8 changes
 that no test notices are shown to the agent as diffs. It writes a `tests/test_<module>_mutants.py`
-with tests that pass on the real code and fail on the changed code; the cleanup step never removes
-those for "adding no coverage", since they add checks, not lines. The prompts also ask for exact
+with tests that pass on the real code and fail on the changed code. The prompts also ask for exact
 expected values, boundary cases (`x > 10` -> test 10 and 11) and `pytest.raises(..., match=...)`.
 
 Caveat: mutmut's mutants are deterministic, so the eval's mutation score includes some mutants the
@@ -110,9 +109,11 @@ The harness, not the prompt, decides which tests survive:
    (`assert True`, `assert x == x`), or only checks mocks. The model gets the reasons and rewrites it.
 2. **Self-repair, max 3 attempts:** failures go back to the model with the exact error. A test that
    fails a 4th time is deleted automatically.
-3. **Keep only useful tests:** after the agent finishes, every test runs once with per-test coverage
-   (`--cov-context=test`). Failing tests are deleted, then a greedy pass keeps each test only if it
-   covers lines nothing else covers. Tests that existed before the run are never modified.
+3. **Delete what still fails:** after the agent finishes, every test runs once; failing tests are
+   deleted. Passing tests are kept even when they cover the same lines as another test, because
+   different inputs catch different bugs (pruning them lowered the mutation score in evaluation).
+   `--prune-redundant` restores the old "must add new line coverage" rule, using per-test
+   coverage (`--cov-context=test`). Tests that existed before the run are never modified.
 4. A final run confirms nothing fails and prints `Coverage: 0% -> 85%`.
 
 ### The sandbox (`harness/sandbox.py`)

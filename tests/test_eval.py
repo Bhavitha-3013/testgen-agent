@@ -54,7 +54,7 @@ def test_baseline_and_agent_results(eval_env):
     agent = run_eval.run_method("agent", repo, FakeLLM(), runner, 0.25, False, False)
 
     assert base["pass_rate"] < 100 and base["failed"] >= 1       # one-shot tests aren't checked
-    assert agent["pass_rate"] == 100 and agent["tests"] == 2
+    assert agent["pass_rate"] == 100 and agent["tests"] == 4   # 2 files x 2 tests, all kept
     assert agent["coverage"] > 0
     assert base["llm_calls"] == 2                                  # one call per module
     assert base["cost_usd"] == pytest.approx(2 * (1000 * 0.30 + 200 * 2.50) / 1e6)
