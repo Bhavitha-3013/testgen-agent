@@ -79,11 +79,15 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             errors += run_baseline(provider, ws, modules, tracker).errors
         else:
             toolbox = Toolbox(ws, runner=runner)
+            use_kill = kill and isinstance(runner, DockerRunner)
+            if use_kill:  # keep 30% of the budget for the mutant round
+                tracker.max_cost_usd = max_cost * 0.7
             plan = run_planned(provider, toolbox, tracker, only=repo.get("only"))
+            tracker.max_cost_usd = max_cost
             errors += [f"{module}: {res.error[:500]}" for module, res in plan.runs
                        if res.status == "error"]
             protect: set[str] = set()
-            if kill and toolbox.files_written and isinstance(runner, DockerRunner):
+            if use_kill and toolbox.files_written:
                 curate(toolbox)  # a passing suite first, so mutmut can run
                 mround = kill_mutants(provider, toolbox, tracker, [p.module for p in plan.plans])
                 protect = set(mround.protected_files)
@@ -109,6 +113,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             mutation_stats.pop("survivors", None)
         except SandboxError as exc:
             print(f"  mutation testing failed: {str(exc)[:300]}")
+            errors.append(f"mutation testing failed: {str(exc)[:300]}")
 
     ran = final.passed + final.failed + final.errors
     cost = tracker.total_cost_usd
@@ -132,6 +137,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
         "tests": final.total, "passed": final.passed, "failed": final.failed, "errors": final.errors,
         "pass_rate": round(100.0 * final.passed / ran, 1) if ran else 0.0,
         "mutation": mutation_stats,
+        "mutate_coverage": {f.path: f.percent for f in final.files if f.path in repo.get("mutate", [])},
         "kill_mutants": method == "agent" and kill and isinstance(runner, DockerRunner),
         "mutant_round": mutant_info,
         "rejected_at_write": rejected, "removed_by_curation": removed,
@@ -147,6 +153,9 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     (RESULTS / f"{repo['name']}__{method}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"=> {method}: {status}; coverage {result['coverage']:.0f}%, {final.summary()}, "
           f"cost ${cost or 0:.4f}, {seconds:.0f}s")
+    if result["mutate_coverage"]:
+        print("   coverage of mutated modules: " +
+              ", ".join(f"{m} {c:.0f}%" for m, c in result["mutate_coverage"].items()))
     if method == "agent" and result["kill_mutants"]:
         print(f"   mutant round: {len(mutant_info['modules'])} modules checked, "
               f"{mutant_info['tests_kept']} mutant-catching tests kept")
@@ -202,6 +211,14 @@ def results_table() -> str:
         for r in problems:
             why = (r["problems"][0].splitlines()[0] if r["problems"] else "")[:160]
             summary.append(f"- {r['repo']} / {r['method']}: {r['status']}. {why}")
+        summary.append("")
+    no_mut = [r for r in rows if r["status"] == "ok" and not (r.get("mutation") or {}).get("score")
+              and any(p.startswith("mutation testing failed") for p in r["problems"])]
+    if no_mut:
+        summary.append("**Mutation score missing** (re-run these):")
+        for r in no_mut:
+            why = next(p for p in r["problems"] if p.startswith("mutation testing failed"))
+            summary.append(f"- {r['repo']} / {r['method']}: {why.splitlines()[0][:200]}")
         summary.append("")
     for method in ("baseline", "agent"):
         mine = [r for r in rows if r["method"] == method and r["repo"] in both]

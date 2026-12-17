@@ -103,6 +103,12 @@ Problems I hit and what I learned. These become interview answers.
   the "must add new coverage" rule deleted the *earlier* tests, because the new mutant tests covered
   the same lines first. Line coverage is the wrong yardstick for "redundant". Now passing tests are
   kept by default; pruning is opt-in (`--prune-redundant`).
+- **The budget decided which modules got tested.** The planner went module by module, biggest
+  first, so with a $0.25 cap TestPilot ran out of money before reaching `tinydb/operations.py`, one of
+  the two modules mutation score is measured on, and the mutant round never ran. Its mutants counted
+  as "no tests". The baseline makes one call per module, so it always covers every module. Fixes: batches go
+  round-robin (every module's first batch before anyone's second), and 30% of the budget is
+  reserved for the mutant round.
 - **One-shot results are noisy.** The baseline went from 94 to 194 tests between runs on the same
   repos, so single runs can't show small differences.
 - **Know the leakage.** Showing mutmut's mutants and then scoring with mutmut overlaps; I report it

@@ -100,21 +100,25 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
         log("Nothing to do: no untested functions were found.")
 
     result = PlanResult(baseline, skipped, plans)
+    # Round-robin over modules: every module gets its first batch before any module gets a
+    # second, so a cost limit can't leave whole modules untested.
+    queue = []
     for plan in plans:
         batches = [plan.targets[i:i + batch_size] for i in range(0, len(plan.targets), batch_size)]
-        for index, batch in enumerate(batches, 1):
-            if tracker.over_budget:
-                result.stopped_for_budget = True
-                log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
-                toolbox.focus = None
-                return result
-            tracker.module = plan.module
-            toolbox.focus = {plan.module}
-            test_file = _test_file_for(plan.module, index, toolbox)
-            names = ", ".join(t.qualname for t in batch)
-            log(f"\n=== {plan.module} ({index}/{len(batches)}): {names}")
-            task = TASK.format(module=plan.module, test_file=test_file,
-                               context=build_context(root, batch))
-            result.runs.append((plan.module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
+        queue += [(index, plan.module, batch, len(batches)) for index, batch in enumerate(batches, 1)]
+    queue.sort(key=lambda item: item[0])  # stable: keeps the module order within each round
+    for index, module, batch, count in queue:
+        if tracker.over_budget:
+            result.stopped_for_budget = True
+            log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
+            toolbox.focus = None
+            return result
+        tracker.module = module
+        toolbox.focus = {module}
+        test_file = _test_file_for(module, index, toolbox)
+        names = ", ".join(t.qualname for t in batch)
+        log(f"\n=== {module} ({index}/{count}): {names}")
+        task = TASK.format(module=module, test_file=test_file, context=build_context(root, batch))
+        result.runs.append((module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
     toolbox.focus = None
     return result

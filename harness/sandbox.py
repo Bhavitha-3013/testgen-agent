@@ -56,7 +56,7 @@ show_contexts = True
 """
 
 
-MUTATION_TIMEOUT = 1200
+MUTATION_TIMEOUT = 2400  # Docker Desktop on Windows can be slow
 
 
 def mutmut_config(repo_root: Path, modules: list[str]) -> str:

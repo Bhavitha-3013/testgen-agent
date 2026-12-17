@@ -114,6 +114,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\nAgent summary:\n{result.final_message}")
             agent_ok = result.success
         else:
+            if args.kill_mutants and args.max_cost:  # keep 30% for the mutant round
+                tracker.max_cost_usd = args.max_cost * 0.7
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
                                batch_size=args.batch_size, log=print)
@@ -123,6 +125,7 @@ def main(argv: list[str] | None = None) -> int:
                 "targets": [t.label for p in plan.plans for t in p.targets],
                 "stopped_for_budget": plan.stopped_for_budget,
             }
+            tracker.max_cost_usd = args.max_cost
             result = plan.runs[-1][1] if plan.runs else None
             agent_ok = bool(toolbox.files_written)
             if args.kill_mutants and toolbox.files_written:

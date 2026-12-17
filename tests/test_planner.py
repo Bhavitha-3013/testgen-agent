@@ -65,3 +65,10 @@ def test_docs_and_scripts_are_not_source(repo):
         (repo / d / "conf.py").write_text("import sys\nsys.path.insert(0, '..')\n")
     (repo / "noxfile.py").write_text("")
     assert source_files(repo) == ["calculator.py", "string_utils.py"]
+
+
+def test_every_module_gets_a_batch_before_any_gets_a_second(repo):
+    provider = RecordingProvider()
+    run_planned(provider, Toolbox(repo), Tracker(verbose=False), batch_size=4, log=lambda *_: None)
+    files = [re.search(r"NEW file `([^`]+)`", t).group(1) for t in provider.tasks]
+    assert [f.endswith("_2.py") for f in files] == [False, False, True, True]
