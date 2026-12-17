@@ -47,7 +47,7 @@ class AnthropicProvider(LLMProvider):
             kwargs["tools"] = self.tools
         if self.effort:
             kwargs["output_config"] = {"effort": self.effort}
-        response = self.client.beta.messages.create(**kwargs)
+        response = self.call_api(self.client.beta.messages.create, **kwargs)
 
         # Keep the assistant content exactly as returned (including thinking blocks).
         self.messages.append({"role": "assistant", "content": response.content})

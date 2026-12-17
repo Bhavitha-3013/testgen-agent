@@ -38,9 +38,11 @@ class OpenAICompatibleProvider(LLMProvider):
     @classmethod
     def gemini(cls, model: str | None = None) -> "OpenAICompatibleProvider":
         # Pass the Gemini key explicitly; otherwise the OpenAI SDK looks for OPENAI_API_KEY.
-        return cls(model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
-                   api_key=os.getenv("GEMINI_API_KEY"), base_url=GEMINI_BASE_URL,
-                   name="gemini")
+        provider = cls(model or os.getenv("GEMINI_MODEL") or DEFAULT_GEMINI_MODEL,
+                       api_key=os.getenv("GEMINI_API_KEY"), base_url=GEMINI_BASE_URL,
+                       name="gemini")
+        provider.min_interval = 4.0  # free tier allows roughly 15 requests a minute
+        return provider
 
     def start(self, system: str, user: str, tools: list[ToolSpec]) -> None:
         self.tools = [
@@ -83,8 +85,8 @@ class OpenAICompatibleProvider(LLMProvider):
     def next_turn(self) -> LLMTurn:
         self.compact_history()
         kwargs = {"tools": self.tools} if self.tools else {}  # tools=[] is rejected by some APIs
-        response = self.client.chat.completions.create(
-            model=self.model, messages=self.messages, **kwargs)
+        response = self.call_api(self.client.chat.completions.create,
+                                 model=self.model, messages=self.messages, **kwargs)
         choice = response.choices[0]
         msg = choice.message
         self.messages.append(msg.model_dump(exclude_none=True))

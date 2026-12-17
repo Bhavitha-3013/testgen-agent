@@ -1,4 +1,5 @@
 """Check each provider adapter builds the right request/history shapes, using fake clients."""
+import pytest
 
 import json
 from types import SimpleNamespace as NS
@@ -130,3 +131,38 @@ def test_rate_limit_waits_are_printed(capsys):
     show_retries()
     logging.getLogger("openai._base_client").info("Retrying request in %f seconds (retry %i of %s)", 4.0, 1, 6)
     assert "waiting: Retrying request in 4.000000 seconds" in capsys.readouterr().out
+
+
+def test_temporary_errors_are_retried_with_backoff():
+    from harness.providers.base import LLMProvider
+
+    class APIConnectionError(Exception):
+        pass
+
+    class RateLimit(Exception):
+        status_code = 429
+
+    class BadRequest(Exception):
+        status_code = 400
+
+    class P(LLMProvider):
+        start = next_turn = add_tool_results = None
+
+    P.__abstractmethods__ = frozenset()
+    errors = [APIConnectionError("Connection error."), RateLimit("429")]
+    waits = []
+
+    def flaky():
+        if errors:
+            raise errors.pop(0)
+        return "ok"
+
+    assert P().call_api(flaky, sleep=waits.append) == "ok"
+    assert waits == [15, 30]
+
+    def bad():
+        raise BadRequest("400")
+
+    with pytest.raises(BadRequest):
+        P().call_api(bad, sleep=waits.append)
+    assert waits == [15, 30]          # no retry for a real error

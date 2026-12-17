@@ -7,6 +7,8 @@ conversation history in its native format, so provider-specific details
 
 from __future__ import annotations
 
+import os
+import time
 from abc import ABC, abstractmethod
 from dataclasses import dataclass, field
 from typing import Any
@@ -30,9 +32,43 @@ class LLMTurn:
     stop_reason: str = ""
 
 
+# Waits (seconds) after the SDK's own quick retries have given up, for errors that usually pass:
+# rate limits (429), server overload (5xx), dropped connections and timeouts.
+BACKOFF = (15, 30, 60, 120, 240)
+RETRYABLE_STATUS = {408, 409, 429, 500, 502, 503, 504, 529}
+
+
+def is_retryable(exc: Exception) -> bool:
+    status = getattr(exc, "status_code", None)
+    if status is not None:
+        return status in RETRYABLE_STATUS
+    name = type(exc).__name__
+    return name in {"APIConnectionError", "APITimeoutError", "ConnectionError", "TimeoutError"} \
+        or isinstance(exc, (ConnectionError, TimeoutError))
+
+
 class LLMProvider(ABC):
     name: str = "base"
     model: str = ""
+    min_interval: float = 0.0   # seconds between calls (keeps free tiers under their rate limit)
+    _last_call: float = 0.0
+
+    def call_api(self, fn, *args, sleep=time.sleep, **kwargs):
+        """Call the API, pacing calls and waiting out temporary failures with long backoff."""
+        interval = float(os.getenv("LLM_MIN_INTERVAL", self.min_interval))
+        for attempt in range(len(BACKOFF) + 1):
+            wait = interval - (time.monotonic() - self._last_call)
+            if wait > 0:
+                sleep(wait)
+            self._last_call = time.monotonic()
+            try:
+                return fn(*args, **kwargs)
+            except Exception as exc:
+                if attempt == len(BACKOFF) or not is_retryable(exc):
+                    raise
+                print(f"  ... {type(exc).__name__}: waiting {BACKOFF[attempt]}s before trying again "
+                      f"({attempt + 1}/{len(BACKOFF)})", flush=True)
+                sleep(BACKOFF[attempt])
 
     @abstractmethod
     def start(self, system: str, user: str, tools: list[ToolSpec]) -> None:
