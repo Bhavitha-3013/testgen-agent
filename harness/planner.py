@@ -24,7 +24,8 @@ DEFAULT_STEPS_PER_BATCH = 12
 
 TASK = """\
 Write pytest unit tests for the functions below from `{module}`. They are not fully covered yet:
-focus on the lines marked >>.
+focus on the lines marked >>. For every `if`, comparison and arithmetic, add a test whose exact
+expected value would change if that line were slightly wrong (e.g. `<` instead of `<=`).
 
 Write them to the NEW file `{test_file}` with write_test_file, then run it with run_tests.
 All the code you need is below; use read_file only if something is missing.

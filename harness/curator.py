@@ -43,7 +43,8 @@ def _key(file: str, test: str) -> str:
     return f"{file}::{test}" if test else file
 
 
-def curate(toolbox: Toolbox) -> CurationResult:
+def curate(toolbox: Toolbox, protect: set[str] = frozenset()) -> CurationResult:
+    """`protect`: files whose passing tests are always kept (e.g. tests written to catch mutants)."""
     root, runner = toolbox.repo_root, toolbox.runner
     new_files = [f for f in toolbox.files_written if (root / f).exists()]
     removed: list[tuple[str, str]] = list(toolbox.removed)
@@ -89,6 +90,12 @@ def curate(toolbox: Toolbox) -> CurationResult:
     # --- 2. greedy: keep tests that add coverage ----------------------------
     candidates = {k: v for k, v in lines_by_test.items() if is_new(k) and k not in failing}
     kept: list[str] = []
+    for key in sorted(candidates):
+        if key.split("::", 1)[0] in protect:
+            kept.append(key)
+            covered |= candidates[key] | import_time
+    for key in kept:
+        del candidates[key]
     while candidates:
         # most new lines wins; ties go to the test that comes first by name
         best = min(candidates, key=lambda k: (-len(candidates[k] - covered), k))

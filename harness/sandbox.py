@@ -98,6 +98,53 @@ def parse_mutation_output(output: str) -> dict | None:
     return stats
 
 
+SURVIVOR_MARK = "=====TESTPILOT-SURVIVOR====="
+
+
+def parse_survivors(output: str) -> list[dict]:
+    """[{"name": ..., "status": "survived"|"no tests", "diff": ...}] from mutmut show blocks."""
+    out = []
+    for block in output.split(SURVIVOR_MARK)[1:]:
+        lines = block.strip().splitlines()
+        if not lines or not lines[0].startswith("# "):
+            continue
+        name, _, status = lines[0][2:].partition(": ")
+        diff = []
+        for line in lines[1:]:
+            if line.startswith("{") or line.startswith("Saved CI/CD"):
+                break  # the stats JSON that follows the last block
+            diff.append(line)
+        out.append({"name": name.strip(), "status": status.strip(), "diff": "\n".join(diff).strip()})
+    return out
+
+
+def mutation_on_passing_tests(runner: "Runner", repo_root: Path, modules: list[str],
+                              survivors: int = 0, log=print) -> dict:
+    """mutmut needs a suite with no failures, so failing tests are left out (in a copy)."""
+    from harness.quality import remove_tests, split_nodeid  # avoid an import cycle
+
+    report = runner.run(repo_root, ".")
+    if not report.failures:
+        return runner.mutation_test(repo_root, modules, survivors=survivors)
+    with tempfile.TemporaryDirectory(prefix="testpilot-mut-") as tmp:
+        copy = Path(tmp) / "repo"
+        shutil.copytree(repo_root, copy)
+        failing: dict[str, set[str]] = {}
+        for f in report.failures:
+            file, test = split_nodeid(f.test)
+            failing.setdefault(file, set()).add(test)
+        for file, tests in failing.items():
+            path = copy / file
+            if not path.exists():
+                continue
+            if "" in tests:
+                path.unlink()
+            else:
+                remove_tests(path, tests)
+        log(f"  (left out {sum(len(t) for t in failing.values())} failing tests for mutation testing)")
+        return runner.mutation_test(copy, modules, survivors=survivors)
+
+
 class SandboxError(Exception):
     """The sandbox itself could not run (not a test failure)."""
 
@@ -155,8 +202,12 @@ class Runner:
         return out_dir.as_posix()
 
     def mutation_test(self, repo_root: Path, modules: list[str],
-                      timeout: int = MUTATION_TIMEOUT) -> dict | None:
-        """Run mutmut on `modules` against the repo's tests/ folder. Returns its stats + score."""
+                      timeout: int = MUTATION_TIMEOUT, survivors: int = 0) -> dict | None:
+        """Run mutmut on `modules` against the repo's tests/ folder. Returns its stats + score.
+
+        survivors > 0 also returns up to that many mutants no test caught, as diffs, under
+        stats["survivors"] (survived first, then mutants in code no test runs).
+        """
         raise SandboxError("mutation testing needs Docker (mutmut doesn't run natively on Windows)")
 
     def _execute(self, repo_root: Path, args: list[str], out_dir: Path) -> tuple[int, str, bool]:
@@ -237,13 +288,20 @@ class DockerRunner(Runner):
             "python", "-m", "pytest", *args,
         ]
 
-    def mutation_test(self, repo_root, modules, timeout=MUTATION_TIMEOUT):
+    def mutation_test(self, repo_root, modules, timeout=MUTATION_TIMEOUT, survivors=0):
         """mutmut needs to write files, so it works on a copy of the repo inside the container."""
         self.ensure_image()
         name = f"testpilot-mut-{uuid.uuid4().hex[:12]}"
+        show = ""
+        if survivors:
+            # print each uncaught mutant's diff between markers, BEFORE the stats JSON
+            show = (f'&& (mutmut results 2>/dev/null | grep ": survived" ; '
+                    f'mutmut results 2>/dev/null | grep ": no tests") | head -n {int(survivors)} '
+                    f'| cut -d: -f1 | while read m; do echo "{SURVIVOR_MARK}"; mutmut show "$m"; done ')
         script = ('cp -r /repo /work/r && cd /work/r && printf "%s" "$MUTMUT_CFG" >> setup.cfg '
                   '&& (mutmut run --max-children 2 > /work/run.log 2>&1; tail -c 2000 /work/run.log) '
-                  '&& mutmut export-cicd-stats > /dev/null && cat mutants/mutmut-cicd-stats.json')
+                  + show +
+                  '&& mutmut export-cicd-stats > /dev/null && echo && cat mutants/mutmut-cicd-stats.json')
         cmd = [
             "docker", "run", "--rm", "--name", name, "--network", "none",
             "--memory", "1g", "--cpus", "2", "--pids-limit", "512",
@@ -260,6 +318,8 @@ class DockerRunner(Runner):
             subprocess.run(["docker", "kill", name], capture_output=True)
             raise SandboxError(f"mutation testing timed out after {timeout}s") from None
         stats = parse_mutation_output(proc.stdout)
+        if stats is not None:
+            stats["survivors"] = parse_survivors(proc.stdout)
         if stats is None or stats["score"] is None:
             raise SandboxError("mutmut didn't test any mutants (often a test that changes "
                                "sys.path or imports a copy of the code):\n" +

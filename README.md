@@ -49,6 +49,38 @@ rupees, and the JSON log in `runs/` has per-call and per-module costs. `--max-co
 run when it has spent $0.25. Prices live in `harness/pricing.py`; override them with
 `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`, and the rupee rate with `USD_TO_INR`, in `.env`.
 
+## Results so far
+
+First evaluation run, Gemini 3.5 Flash-Lite, December 2026, **before** mutation-guided repair
+(below). 3 of the 5 repos finished for both methods; mutation score was measured on inflection and
+tinydb. Each repo started from scratch (its own tests removed).
+
+| | One-shot baseline | TestPilot |
+|---|---:|---:|
+| Mutation score (injected bugs caught) | 54% | 56% |
+| Line coverage | 62% | 74% |
+| Pass rate of generated tests | 56% | **100%** |
+| Tests written | 94 | 47 |
+
+Per repo, tinydb: baseline 57% mutation score (36/63), 88% coverage, 80 tests, 90% pass rate;
+TestPilot 51% (32/63), 70% coverage, 21 tests, 100% pass rate, ₹15 for the run.
+
+What this says, honestly: TestPilot's tests always pass and it needs half as many of them, but the
+one-shot baseline's (larger, partly failing) suites catch about as many injected bugs. That's why
+the next change targets assertion strength. Full table after a rerun: `evals/results/RESULTS.md`.
+
+### Mutation-guided repair (`harness/mutants.py`)
+
+After the normal run, mutmut (in Docker) makes small changes to each module, and up to 8 changes
+that no test notices are shown to the agent as diffs. It writes a `tests/test_<module>_mutants.py`
+with tests that pass on the real code and fail on the changed code; the cleanup step never removes
+those for "adding no coverage", since they add checks, not lines. The prompts also ask for exact
+expected values, boundary cases (`x > 10` -> test 10 and 11) and `pytest.raises(..., match=...)`.
+
+Caveat: mutmut's mutants are deterministic, so the eval's mutation score includes some mutants the
+agent was shown. Coverage and pass rate aren't affected; read the mutation gain with that in mind.
+Turn it off with `--no-kill-mutants` (eval) to compare.
+
 ### Evaluation (`evals/run_eval.py`)
 
 Five small, dependency-free open-source repos, pinned to release tags (`evals/repos.json`):
@@ -67,6 +99,7 @@ python evals/run_eval.py --list
 python evals/run_eval.py tinydb --provider gemini     # one repo at a time
 python evals/run_eval.py all --provider gemini        # all five
 python evals/run_eval.py --table                      # rebuild evals/results/RESULTS.md
+python cli.py ../tinydb --from-scratch --provider gemini --kill-mutants   # single run with the mutant round
 ```
 
 ### Quality control (`harness/quality.py`, `harness/curator.py`)

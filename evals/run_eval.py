@@ -16,9 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
 import subprocess
-import tempfile
 import sys
 import time
 from datetime import datetime, timezone
@@ -29,12 +27,12 @@ sys.path.insert(0, str(ROOT))
 
 from harness.baseline import run_baseline  # noqa: E402
 from harness.curator import curate  # noqa: E402
+from harness.mutants import kill_mutants  # noqa: E402
 from harness.env import MissingKeyError, load_env_file, require_key  # noqa: E402
 from harness.planner import run_planned, select_modules, source_files  # noqa: E402
 from harness.pricing import usd_to_inr  # noqa: E402
-from harness.quality import remove_tests, split_nodeid  # noqa: E402
 from harness.providers import PROVIDERS, make_provider  # noqa: E402
-from harness.sandbox import DockerRunner, SandboxError, make_runner  # noqa: E402
+from harness.sandbox import DockerRunner, SandboxError, make_runner, mutation_on_passing_tests  # noqa: E402
 from harness.tools import Toolbox  # noqa: E402
 from harness.tracker import Tracker  # noqa: E402
 from harness.workspace import make_workspace  # noqa: E402
@@ -61,7 +59,7 @@ def ensure_clone(repo: dict) -> Path:
 
 
 def run_method(method: str, repo: dict, provider, runner, max_cost: float,
-               mutation: bool, verbose: bool) -> dict:
+               mutation: bool, verbose: bool, kill: bool = True) -> dict:
     print(f"\n######## {repo['name']} / {method} ########")
     ws = make_workspace(ensure_clone(repo), WORKSPACES / method)
     skipped, not_selected = select_modules(ws, repo.get("only"))
@@ -72,6 +70,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     started = time.monotonic()
 
     rejected = removed = 0
+    mutant_info: dict = {}
     errors: list[str] = []
     if not modules:
         errors.append("no source modules found to test")
@@ -83,8 +82,14 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             plan = run_planned(provider, toolbox, tracker, only=repo.get("only"))
             errors += [f"{module}: {res.error[:500]}" for module, res in plan.runs
                        if res.status == "error"]
+            protect: set[str] = set()
+            if kill and toolbox.files_written and isinstance(runner, DockerRunner):
+                curate(toolbox)  # a passing suite first, so mutmut can run
+                mround = kill_mutants(provider, toolbox, tracker, [p.module for p in plan.plans])
+                protect = set(mround.protected_files)
+                mutant_info = mround.modules
             if toolbox.files_written:
-                curation = curate(toolbox)
+                curation = curate(toolbox, protect)
                 removed = len(curation.removed)
             rejected = len(toolbox.rejected_tests)
     except Exception as exc:  # record it and move on to the next repo
@@ -98,7 +103,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     if mutation and repo.get("mutate") and final.total:
         print(f"Mutation testing {', '.join(repo['mutate'])} (can take several minutes)...")
         try:
-            mutation_stats = mutation_on_passing_tests(runner, ws, final, repo["mutate"])
+            mutation_stats = mutation_on_passing_tests(runner, ws, repo["mutate"])
+            mutation_stats.pop("survivors", None)
         except SandboxError as exc:
             print(f"  mutation testing failed: {str(exc)[:300]}")
 
@@ -124,6 +130,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
         "tests": final.total, "passed": final.passed, "failed": final.failed, "errors": final.errors,
         "pass_rate": round(100.0 * final.passed / ran, 1) if ran else 0.0,
         "mutation": mutation_stats,
+        "kill_mutants": method == "agent" and kill and isinstance(runner, DockerRunner),
+        "mutant_round": mutant_info,
         "rejected_at_write": rejected, "removed_by_curation": removed,
         "llm_calls": len(tracker.steps), "input_tokens": tracker.input_tokens,
         "output_tokens": tracker.output_tokens,
@@ -140,29 +148,6 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     for e in errors[:3]:
         print(f"   ! {e[:300]}")
     return result
-
-
-def mutation_on_passing_tests(runner, ws: Path, report, modules: list[str]) -> dict:
-    """mutmut needs a suite with no failures, so failing tests are left out (in a copy)."""
-    if not report.failures:
-        return runner.mutation_test(ws, modules)
-    with tempfile.TemporaryDirectory(prefix="testpilot-mut-") as tmp:
-        copy = Path(tmp) / "repo"
-        shutil.copytree(ws, copy)
-        failing: dict[str, set[str]] = {}
-        for f in report.failures:
-            file, test = split_nodeid(f.test)
-            failing.setdefault(file, set()).add(test)
-        for file, tests in failing.items():
-            path = copy / file
-            if not path.exists():
-                continue
-            if "" in tests:
-                path.unlink()
-            else:
-                remove_tests(path, tests)
-        print(f"  (left out {sum(len(t) for t in failing.values())} failing tests for mutation testing)")
-        return runner.mutation_test(copy, modules)
 
 
 # ---------------------------------------------------------------------------
@@ -250,6 +235,8 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST,
                    help=f"US dollars per repo per method (default {DEFAULT_MAX_COST})")
     p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
+    p.add_argument("--no-kill-mutants", action="store_true",
+                   help="agent: skip the mutation-guided repair round")
     p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto")
     p.add_argument("--verbose", action="store_true", help="print every agent step")
     p.add_argument("--list", action="store_true")
@@ -292,7 +279,7 @@ def main(argv: list[str] | None = None) -> int:
         repo = next(r for r in repos if r["name"] == name)
         for method in methods:
             run_method(method, repo, provider, runner, args.max_cost,
-                       not args.no_mutation, args.verbose)
+                       not args.no_mutation, args.verbose, kill=not args.no_kill_mutants)
 
     table = results_table()
     (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")

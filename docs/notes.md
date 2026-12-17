@@ -89,6 +89,18 @@ Problems I hit and what I learned. These become interview answers.
   few bugs. Mutation score measures whether tests check behaviour, so the table leads with it.
 - **Pin everything.** Repos are pinned to release tags so the numbers can be reproduced.
 
+## Week 5, part 2: stronger tests
+
+- **Passing isn't the same as checking.** First results: TestPilot 100% pass rate vs 56% for the
+  one-shot baseline, but mutation score only 56% vs 54%. Its tests ran the code but often asserted
+  loosely (`> 0`, `is not None`), and the coverage-based cleanup dropped "duplicate" tests that
+  actually checked different values.
+- **Use the metric as feedback.** Surviving mutants are concrete diffs ("if you changed `==` to
+  `!=`, no test would fail"), which is exactly the hint a model needs. They go back to the agent,
+  and the resulting tests are protected from coverage-based cleanup.
+- **Know the leakage.** Showing mutmut's mutants and then scoring with mutmut overlaps; I report it
+  as a caveat and keep `--no-kill-mutants` for an apples-to-apples comparison.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

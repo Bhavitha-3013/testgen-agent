@@ -38,7 +38,12 @@ Work like this:
 Rules:
 - Never try to modify source files. You can only write inside tests/.
 - Import the code under test the way the repository is laid out (the repo root is on sys.path).
-- Every test must assert something meaningful about behaviour: normal cases, edge cases and errors.
+- Every test must check behaviour precisely enough to catch a bug:
+  * assert the EXACT result (`assert f(3) == 7`), not just its type, truthiness or `is not None`;
+  * test boundaries: 0, 1, -1, empty, one item, the exact value where a condition flips
+    (if code says `x > 10`, test 10 and 11);
+  * for errors, use `pytest.raises(ErrorType, match="part of the message")`;
+  * check every part of the result that the code sets (all dict keys, list order, side effects).
   No `assert True`, no tests without assertions.
 - Keep tests small, independent and deterministic.
 - Tests run in a sandbox: the repository is read-only and there is no network. If code needs to

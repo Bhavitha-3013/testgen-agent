@@ -15,6 +15,7 @@ from pathlib import Path
 
 from harness.agent_loop import DEFAULT_MAX_STEPS, build_task, run_agent
 from harness.curator import curate
+from harness.mutants import kill_mutants
 from harness.env import MissingKeyError, load_env_file, require_key
 from harness.planner import DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_planned
 from harness.pricing import fmt_money
@@ -46,6 +47,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="seconds before a test run is killed")
     p.add_argument("--no-curate", action="store_true",
                    help="keep every test the agent wrote (skip the keep/delete step)")
+    p.add_argument("--kill-mutants", action="store_true",
+                   help="after writing tests, show the agent code changes its tests miss (mutmut, "
+                        "needs Docker) so it adds stronger tests; costs extra time and tokens")
     p.add_argument("--check-docker", action="store_true",
                    help="check Docker and build the sandbox image, then exit")
     p.add_argument("--log-dir", default="runs", help="where to save the JSON run log")
@@ -93,6 +97,7 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     toolbox = Toolbox(repo, runner=runner)
+    protect: set[str] = set()
     provider = make_provider(args.provider, args.model)
     tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty(),
                       model=provider.model, max_cost_usd=args.max_cost)
@@ -118,22 +123,38 @@ def main(argv: list[str] | None = None) -> int:
             }
             result = plan.runs[-1][1] if plan.runs else None
             agent_ok = bool(toolbox.files_written)
+            if args.kill_mutants and toolbox.files_written:
+                protect = mutant_round(provider, toolbox, tracker, runner,
+                                       [p.module for p in plan.plans])
     except SandboxError as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 
-    code = finish(args, toolbox, runner, tracker, agent_ok)
+    code = finish(args, toolbox, runner, tracker, agent_ok, protect)
     log_path = tracker.save(Path(args.log_dir), result or _empty_result())
     print(f"\nRun log: {log_path}")
     return code
 
 
-def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool) -> int:
+def mutant_round(provider, toolbox: Toolbox, tracker: Tracker, runner, modules: list[str]) -> set[str]:
+    """Clean up first (so mutmut sees a passing suite), then add tests for uncaught mutants."""
+    if not isinstance(runner, DockerRunner):
+        print("\nSkipping --kill-mutants: mutation testing needs the Docker sandbox.")
+        return set()
+    print("\nCleaning up before the mutant round...")
+    curate(toolbox)
+    round_ = kill_mutants(provider, toolbox, tracker, modules)
+    tracker.meta["mutant_round"] = round_.modules
+    return set(round_.protected_files)
+
+
+def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool,
+           protect: set[str] = frozenset()) -> int:
     curation = None
     if not args.no_curate and toolbox.files_written:
         print("\nChecking which tests to keep (must pass AND add coverage)...")
         try:
-            curation = curate(toolbox)
+            curation = curate(toolbox, protect)
         except SandboxError as exc:
             print(f"Curation failed: {exc}", file=sys.stderr)
 
