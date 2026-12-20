@@ -15,6 +15,7 @@ KEY_VARS = {
     "anthropic": ("ANTHROPIC_API_KEY", "https://console.anthropic.com/settings/keys"),
     "openai": ("OPENAI_API_KEY", "https://platform.openai.com/api-keys"),
     "gemini": ("GEMINI_API_KEY", "https://aistudio.google.com/apikey"),
+    "groq": ("GROQ_API_KEY", "https://console.groq.com/keys"),
 }
 
 

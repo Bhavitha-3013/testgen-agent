@@ -1,6 +1,6 @@
 """OpenAI-compatible adapter (Chat Completions with function tools).
 
-Also used for Gemini through Google's OpenAI-compatible endpoint.
+Also used for Gemini, Groq and Ollama, which all offer an OpenAI-compatible endpoint.
 """
 
 from __future__ import annotations
@@ -17,6 +17,16 @@ GEMINI_BASE_URL = "https://generativelanguage.googleapis.com/v1beta/openai/"
 # Cheap, current Flash-Lite model. (2.5 models are closed to new users, so they return 404.)
 DEFAULT_GEMINI_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+
+# Groq: free API key, no card. Free tier for gpt-oss-120b (Dec 2026): 30 requests/min,
+# 8,000 tokens/min, 1,000 requests/day, 200,000 tokens/day.
+GROQ_BASE_URL = "https://api.groq.com/openai/v1"
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+GROQ_TOKENS_PER_MINUTE = 8000
+
+# Ollama: runs models on your own computer, free and with no limits (but slower).
+OLLAMA_BASE_URL = "http://localhost:11434/v1"
+DEFAULT_OLLAMA_MODEL = "qwen3:8b"
 
 
 class OpenAICompatibleProvider(LLMProvider):
@@ -43,6 +53,20 @@ class OpenAICompatibleProvider(LLMProvider):
                        name="gemini")
         provider.min_interval = 4.0  # free tier allows roughly 15 requests a minute
         return provider
+
+    @classmethod
+    def groq(cls, model: str | None = None) -> "OpenAICompatibleProvider":
+        provider = cls(model or os.getenv("GROQ_MODEL") or DEFAULT_GROQ_MODEL,
+                       api_key=os.getenv("GROQ_API_KEY"), base_url=GROQ_BASE_URL, name="groq")
+        provider.min_interval = 2.5  # under 30 requests a minute
+        provider.tokens_per_minute = GROQ_TOKENS_PER_MINUTE
+        return provider
+
+    @classmethod
+    def ollama(cls, model: str | None = None) -> "OpenAICompatibleProvider":
+        # Ollama ignores the key, but the OpenAI SDK refuses to start without one.
+        return cls(model or os.getenv("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL, api_key="ollama",
+                   base_url=os.getenv("OLLAMA_BASE_URL") or OLLAMA_BASE_URL, name="ollama")
 
     def start(self, system: str, user: str, tools: list[ToolSpec]) -> None:
         self.tools = [
@@ -89,7 +113,12 @@ class OpenAICompatibleProvider(LLMProvider):
                                  model=self.model, messages=self.messages, **kwargs)
         choice = response.choices[0]
         msg = choice.message
-        self.messages.append(msg.model_dump(exclude_none=True))
+        record = msg.model_dump(exclude_none=True)
+        # Reasoning models (gpt-oss on Groq, qwen3 on Ollama) return their reasoning here;
+        # Groq rejects it if it is sent back, and it would only cost tokens anyway.
+        for key in ("reasoning", "reasoning_content"):
+            record.pop(key, None)
+        self.messages.append(record)
 
         calls: list[ToolCall] = []
         for tc in msg.tool_calls or []:
@@ -99,6 +128,7 @@ class OpenAICompatibleProvider(LLMProvider):
                 args = {"__invalid_json__": tc.function.arguments}
             calls.append(ToolCall(tc.id, tc.function.name, args))
         usage = response.usage
+        self.record_tokens(getattr(usage, "total_tokens", 0) or 0)
         return LLMTurn(
             text=msg.content or "",
             tool_calls=calls,
@@ -109,14 +139,22 @@ class OpenAICompatibleProvider(LLMProvider):
 
     def describe_error(self, exc: Exception) -> str:
         message = super().describe_error(exc)
+        if self.name == "ollama" and type(exc).__name__ == "APIConnectionError":
+            return (message + "\nOllama is not running. Open the Ollama app (or run `ollama serve`) "
+                    f"and check `ollama pull {self.model}` has finished.")
+        if getattr(exc, "status_code", None) == 413:
+            message += ("\nOne request was bigger than the free tier allows per minute. "
+                        "Try a smaller --batch-size, or another model with --model.")
         if getattr(exc, "status_code", None) == 404:
             message += f"\nModel '{self.model}' was not found for your key."
             try:
                 ids = sorted(m.id.removeprefix("models/") for m in self.client.models.list())
-                chat = [i for i in ids if any(w in i for w in ("flash", "gpt", "pro", "mini"))]
+                chat = [i for i in ids if any(w in i for w in ("flash", "gpt", "pro", "mini", "qwen", "llama"))]
                 message += "\nModels your key can use: " + ", ".join(chat or ids)
             except Exception:  # listing is only a hint
                 pass
+            if self.name == "ollama":
+                message += f"\nDownload it first: ollama pull {self.model}"
             message += "\nPick one with --model <name>."
         return message
 

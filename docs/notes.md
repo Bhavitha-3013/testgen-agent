@@ -114,6 +114,18 @@ Problems I hit and what I learned. These become interview answers.
 - **Know the leakage.** Showing mutmut's mutants and then scoring with mutmut overlaps; I report it
   as a caveat and keep `--no-kill-mutants` for an apples-to-apples comparison.
 
+## Free providers (Groq, Ollama)
+
+- **The provider interface paid off.** Groq and Ollama both speak the OpenAI API, so adding them
+  was two small constructors, not new loop code.
+- **Free tiers limit tokens, not just requests.** Groq allows 8,000 tokens a minute, so pacing by
+  request count alone still hits 429s; the harness keeps a one-minute token log and waits before
+  a call that would go over.
+- **A daily limit is not a temporary error.** Backing off for minutes can't fix "200,000 tokens per
+  day used up", so the harness stops with a clear message instead of retrying.
+- **A $0 budget never stops.** With free models the cost cap does nothing, so budgets can also be
+  set in tokens (`--max-tokens`).
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

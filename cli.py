@@ -19,7 +19,7 @@ from harness.mutants import kill_mutants
 from harness.env import MissingKeyError, load_env_file, require_key
 from harness.planner import DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_planned
 from harness.pricing import fmt_money
-from harness.providers import PROVIDERS, make_provider
+from harness.providers import FREE_PROVIDERS, PROVIDERS, make_provider
 from harness.sandbox import DEFAULT_TIMEOUT, DockerRunner, SandboxError, make_runner
 from harness.tools import Toolbox
 from harness.tracker import Tracker
@@ -39,6 +39,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="functions per conversation in whole-repo mode")
     p.add_argument("--max-cost", type=float, default=None,
                    help="stop when the LLM cost reaches this many US dollars, e.g. 0.50")
+    p.add_argument("--max-tokens", type=int, default=None,
+                   help="stop after this many tokens (in + out); use it with free providers "
+                        "(groq, ollama), where cost is always $0. Groq's free tier allows "
+                        "200,000 tokens a day")
     p.add_argument("--from-scratch", action="store_true",
                    help="work on a copy of the repo with its existing tests removed")
     p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto",
@@ -102,7 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     protect: set[str] = set()
     provider = make_provider(args.provider, args.model)
     tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty(),
-                      model=provider.model, max_cost_usd=args.max_cost)
+                      model=provider.model, max_cost_usd=args.max_cost,
+                      max_tokens=args.max_tokens, free=args.provider in FREE_PROVIDERS)
     tracker.meta.update(repo=str(repo), provider=provider.name, model=provider.model,
                         sandbox=runner.name, target=args.target, from_scratch=args.from_scratch)
 
@@ -114,8 +119,8 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"\nAgent summary:\n{result.final_message}")
             agent_ok = result.success
         else:
-            if args.kill_mutants and args.max_cost:  # keep 30% for the mutant round
-                tracker.max_cost_usd = args.max_cost * 0.7
+            if args.kill_mutants:  # keep 30% of the budget for the mutant round
+                tracker.set_budget(args.max_cost, args.max_tokens, share=0.7)
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
                                batch_size=args.batch_size, log=print)
@@ -125,7 +130,7 @@ def main(argv: list[str] | None = None) -> int:
                 "targets": [t.label for p in plan.plans for t in p.targets],
                 "stopped_for_budget": plan.stopped_for_budget,
             }
-            tracker.max_cost_usd = args.max_cost
+            tracker.set_budget(args.max_cost, args.max_tokens)
             result = plan.runs[-1][1] if plan.runs else None
             agent_ok = bool(toolbox.files_written)
             if args.kill_mutants and toolbox.files_written:

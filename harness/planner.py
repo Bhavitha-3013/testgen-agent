@@ -110,7 +110,7 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
     for index, module, batch, count in queue:
         if tracker.over_budget:
             result.stopped_for_budget = True
-            log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
+            log(f"Stopping: reached the budget ({tracker.budget_text()}).")
             toolbox.focus = None
             return result
         tracker.module = module

@@ -55,7 +55,8 @@ def test_anthropic_ignores_tools_on_max_tokens(repo):
 def test_openai_round_trip(repo):
     tool_call = NS(id="call_9", function=NS(name="read_file", arguments=json.dumps({"path": "calculator.py"})))
     message = NS(content=None, tool_calls=[tool_call],
-                 model_dump=lambda exclude_none: {"role": "assistant", "tool_calls": ["..."]})
+                 model_dump=lambda exclude_none: {"role": "assistant", "tool_calls": ["..."],
+                                                  "reasoning": "long hidden thoughts"})
     response = NS(choices=[NS(message=message, finish_reason="tool_calls")],
                   usage=NS(prompt_tokens=50, completion_tokens=5))
     provider = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
@@ -66,6 +67,7 @@ def test_openai_round_trip(repo):
     assert provider.tools[0]["function"]["name"] == "list_files"
     turn = provider.next_turn()
     assert turn.tool_calls[0].arguments == {"path": "calculator.py"}
+    assert "reasoning" not in provider.messages[-1]   # Groq rejects it when sent back
     provider.add_tool_results([ToolResult("call_9", "read_file", "boom", is_error=True)])
     assert provider.messages[-1] == {"role": "tool", "tool_call_id": "call_9", "content": "ERROR: boom"}
 
@@ -166,3 +168,88 @@ def test_temporary_errors_are_retried_with_backoff():
     with pytest.raises(BadRequest):
         P().call_api(bad, sleep=waits.append)
     assert waits == [15, 30]          # no retry for a real error
+
+
+def _bare_provider():
+    from harness.providers.base import LLMProvider
+
+    class P(LLMProvider):
+        start = next_turn = add_tool_results = None
+
+    P.__abstractmethods__ = frozenset()
+    return P()
+
+
+def test_groq_and_ollama_use_openai_compatible_endpoints(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.delenv("GROQ_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    monkeypatch.delenv("OLLAMA_BASE_URL", raising=False)
+    from harness.providers import FREE_PROVIDERS, make_provider
+
+    groq = make_provider("groq")
+    assert groq.name == "groq" and groq.model == "openai/gpt-oss-120b"
+    assert str(groq.client.base_url).startswith("https://api.groq.com/openai/v1")
+    assert groq.client.api_key == "gsk_test"
+    assert groq.min_interval >= 2 and groq.tokens_per_minute == 8000
+
+    ollama = make_provider("ollama", "qwen3:4b")
+    assert ollama.name == "ollama" and ollama.model == "qwen3:4b"
+    assert str(ollama.client.base_url).startswith("http://localhost:11434/v1")
+    assert set(FREE_PROVIDERS) == {"groq", "ollama"}
+
+
+def test_retry_after_parsing():
+    from harness.providers.base import retry_after_seconds
+    assert retry_after_seconds("Please try again in 7m12.5s.") == 432.5
+    assert retry_after_seconds("Please try again in 1h2m3s") == 3723
+    assert retry_after_seconds("Please try again in 850ms") == 0.85
+    assert retry_after_seconds("no hint here") is None
+
+
+def test_daily_limit_stops_with_a_clear_message():
+    from harness.providers.base import DailyLimitReached
+
+    class RateLimit(Exception):
+        status_code = 429
+
+    provider = _bare_provider()
+    provider.name, provider.model = "groq", "openai/gpt-oss-120b"
+    waits = []
+
+    def over_daily():
+        raise RateLimit("Rate limit reached on tokens per day (TPD): Limit 200000, Used 199500. "
+                        "Please try again in 3h10m.")
+
+    with pytest.raises(DailyLimitReached, match="run the same command again tomorrow"):
+        provider.call_api(over_daily, sleep=waits.append)
+    assert waits == []   # no pointless 7-minute backoff dance
+
+    errors = [RateLimit("tokens per day (TPD) ... Please try again in 40s")]
+
+    def short_daily():
+        if errors:
+            raise errors.pop()
+        return "ok"
+
+    assert provider.call_api(short_daily, sleep=waits.append) == "ok"
+    assert waits == [41]  # a short wait for a rolling daily window is fine
+
+
+def test_tokens_per_minute_pacing(monkeypatch):
+    import time
+    monkeypatch.delenv("LLM_TOKENS_PER_MINUTE", raising=False)
+    provider = _bare_provider()
+    provider.tokens_per_minute = 8000
+    waits = []
+    assert provider.call_api(lambda: "first", sleep=waits.append) == "first"
+    assert waits == []                       # nothing recorded yet: no wait
+    now = time.monotonic()
+    provider.record_tokens(4000, now=now)
+    provider.record_tokens(3500, now=now)
+    provider.call_api(lambda: "x", sleep=waits.append)
+    assert len(waits) == 1 and 55 < waits[0] <= 60   # 7,500 used + ~3,500 next > 8,000: wait
+    monkeypatch.setenv("LLM_TOKENS_PER_MINUTE", "0")  # can be switched off
+    provider.record_tokens(9000)
+    provider.call_api(lambda: "x", sleep=waits.append)
+    assert len(waits) == 1

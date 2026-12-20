@@ -107,7 +107,7 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
 
     for step in range(1, max_steps + 1):
         if tracker.over_budget:
-            res = result("budget", step - 1, error=f"stopped: reached --max-cost ${tracker.max_cost_usd}")
+            res = result("budget", step - 1, error=f"stopped: reached the budget ({tracker.budget_text()})")
             tracker.run_finished(res)
             return res
         t0 = tracker.step_started(step, max_steps)

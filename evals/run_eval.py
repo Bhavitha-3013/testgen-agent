@@ -3,6 +3,8 @@
     python evals/run_eval.py --list                              # show the repos
     python evals/run_eval.py tinydb --provider gemini            # one repo: baseline + agent
     python evals/run_eval.py all --provider gemini               # every repo, one after another
+    python evals/run_eval.py inflection --provider groq          # free: Groq API key, no card
+    python evals/run_eval.py inflection --provider ollama        # free: model on your computer
     python evals/run_eval.py --table                             # results table from saved runs
 
 Both methods start from scratch (the repo's own tests are removed) on the same modules:
@@ -31,7 +33,7 @@ from harness.mutants import kill_mutants  # noqa: E402
 from harness.env import MissingKeyError, load_env_file, require_key  # noqa: E402
 from harness.planner import run_planned, select_modules, source_files  # noqa: E402
 from harness.pricing import usd_to_inr  # noqa: E402
-from harness.providers import PROVIDERS, make_provider  # noqa: E402
+from harness.providers import FREE_PROVIDERS, PROVIDERS, make_provider  # noqa: E402
 from harness.sandbox import DockerRunner, SandboxError, make_runner, mutation_on_passing_tests  # noqa: E402
 from harness.tools import Toolbox  # noqa: E402
 from harness.tracker import Tracker  # noqa: E402
@@ -42,6 +44,9 @@ CLONES = EVAL_DIR / "repos"
 RESULTS = EVAL_DIR / "results"
 WORKSPACES = ROOT / "runs" / "eval-workspaces"
 DEFAULT_MAX_COST = 0.25  # US dollars per repo per method
+# Free providers cost $0, so the budget is in tokens. Baseline + agent for one repo then stays
+# under Groq's free 200,000 tokens a day (the one-shot baseline uses far less than this).
+FREE_TOKEN_BUDGET = 90_000
 
 
 def load_repos() -> list[dict]:
@@ -59,14 +64,15 @@ def ensure_clone(repo: dict) -> Path:
 
 
 def run_method(method: str, repo: dict, provider, runner, max_cost: float,
-               mutation: bool, verbose: bool, kill: bool = True) -> dict:
+               mutation: bool, verbose: bool, kill: bool = True,
+               max_tokens: int | None = None) -> dict:
     print(f"\n######## {repo['name']} / {method} ########")
     ws = make_workspace(ensure_clone(repo), WORKSPACES / method)
     skipped, not_selected = select_modules(ws, repo.get("only"))
     runner.extra_omit = sorted(set(skipped) | set(not_selected))
     modules = [m for m in source_files(ws) if m not in skipped and m not in not_selected]
     tracker = Tracker(verbose=verbose, color=False, model=provider.model, max_cost_usd=max_cost,
-                      compact=True)
+                      compact=True, max_tokens=max_tokens, free=provider.name in FREE_PROVIDERS)
     started = time.monotonic()
 
     rejected = removed = 0
@@ -81,9 +87,9 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             toolbox = Toolbox(ws, runner=runner)
             use_kill = kill and isinstance(runner, DockerRunner)
             if use_kill:  # keep 30% of the budget for the mutant round
-                tracker.max_cost_usd = max_cost * 0.7
+                tracker.set_budget(max_cost, max_tokens, share=0.7)
             plan = run_planned(provider, toolbox, tracker, only=repo.get("only"))
-            tracker.max_cost_usd = max_cost
+            tracker.set_budget(max_cost, max_tokens)
             errors += [f"{module}: {res.error[:500]}" for module, res in plan.runs
                        if res.status == "error"]
             protect: set[str] = set()
@@ -256,6 +262,10 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("--method", choices=("both", "agent", "baseline"), default="both")
     p.add_argument("--max-cost", type=float, default=DEFAULT_MAX_COST,
                    help=f"US dollars per repo per method (default {DEFAULT_MAX_COST})")
+    p.add_argument("--max-tokens", type=int, default=None,
+                   help="tokens (in + out) per repo per method; defaults to "
+                        f"{FREE_TOKEN_BUDGET:,} for free providers ({', '.join(FREE_PROVIDERS)}), "
+                        "where cost is always $0")
     p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
     p.add_argument("--no-kill-mutants", action="store_true",
                    help="agent: skip the mutation-guided repair round")
@@ -295,13 +305,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
     provider = make_provider(args.provider, args.model)
+    max_tokens = args.max_tokens
+    if max_tokens is None and args.provider in FREE_PROVIDERS:
+        max_tokens = FREE_TOKEN_BUDGET
     methods = ["baseline", "agent"] if args.method == "both" else [args.method]
 
     for name in names:
         repo = next(r for r in repos if r["name"] == name)
         for method in methods:
             run_method(method, repo, provider, runner, args.max_cost,
-                       not args.no_mutation, args.verbose, kill=not args.no_kill_mutants)
+                       not args.no_mutation, args.verbose, kill=not args.no_kill_mutants,
+                       max_tokens=max_tokens)
 
     table = results_table()
     (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")
