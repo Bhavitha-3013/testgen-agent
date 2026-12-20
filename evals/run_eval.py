@@ -85,10 +85,13 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             errors += run_baseline(provider, ws, modules, tracker).errors
         else:
             toolbox = Toolbox(ws, runner=runner)
+            if provider.max_read_chars:
+                toolbox.max_read_chars = provider.max_read_chars
             use_kill = kill and isinstance(runner, DockerRunner)
             if use_kill:  # keep 30% of the budget for the mutant round
                 tracker.set_budget(max_cost, max_tokens, share=0.7)
-            plan = run_planned(provider, toolbox, tracker, only=repo.get("only"))
+            plan = run_planned(provider, toolbox, tracker, only=repo.get("only"),
+                               **({"batch_size": provider.batch_size} if provider.batch_size else {}))
             tracker.set_budget(max_cost, max_tokens)
             errors += [f"{module}: {res.error[:500]}" for module, res in plan.runs
                        if res.status == "error"]
@@ -197,20 +200,27 @@ def results_table() -> str:
     for r in rows:  # results saved before statuses existed
         r.setdefault("status", "ok" if r.get("tests") else "no tests")
         r.setdefault("problems", [])
-    lines = ["| Repo | Method | Status | Mutation score (killed/checked) | Coverage | Tests | Pass rate | LLM calls | Cost (₹) | Time |",
-             "|---|---|---|---:|---:|---:|---:|---:|---:|---:|"]
+    lines = ["| Repo | Method | Model | Status | Mutation score (killed/checked) | Coverage | Tests | Pass rate | LLM calls | Cost (₹) | Time |",
+             "|---|---|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     for r in rows:
         inr = "?" if r["cost_inr"] is None else f"{r['cost_inr']:.2f}"
         cap = " (cap)" if r.get("hit_cost_limit") else ""
-        lines.append(f"| {r['repo']} | {r['method']} | {r['status']} | {_fmt_mut(r['mutation'])} | {r['coverage']:.0f}% | "
+        lines.append(f"| {r['repo']} | {r['method']} | {r.get('model', '?')} | {r['status']} | {_fmt_mut(r['mutation'])} | {r['coverage']:.0f}% | "
                      f"{r['tests']} | {r['pass_rate']:.0f}% | {r['llm_calls']} | "
                      f"{inr}{cap} | {r['seconds']:.0f}s |")
 
     # Only repos where BOTH methods produced tests are compared; failed runs are listed, not
     # averaged in as zeros.
-    ok = {(r["repo"], r["method"]) for r in rows if r["status"] == "ok"}
-    both = sorted({repo for repo, m in ok if (repo, "baseline") in ok and (repo, "agent") in ok})
+    # Both methods must also have used the same model, or the comparison says nothing.
+    ok = {(r["repo"], r["method"]): r.get("model") for r in rows if r["status"] == "ok"}
+    both = sorted({repo for repo, m in ok if (repo, "baseline") in ok and (repo, "agent") in ok
+                   and ok[(repo, "baseline")] == ok[(repo, "agent")]})
     summary = []
+    mixed = sorted({repo for repo, m in ok if (repo, "baseline") in ok and (repo, "agent") in ok}
+                   - set(both))
+    if mixed:
+        summary.append(f"**Not compared** (baseline and agent used different models; re-run both "
+                       f"with one --provider): {', '.join(mixed)}\n")
     problems = [r for r in rows if r["status"] != "ok"]
     if problems:
         summary.append("**Not counted in the averages** (re-run these):")
@@ -246,8 +256,8 @@ def results_table() -> str:
             f"tests {sum(r['tests'] for r in b)} → {sum(r['tests'] for r in a)}, "
             f"pass rate {_avg(b, 'pass_rate'):.0f}% → {_avg(a, 'pass_rate'):.0f}% "
             f"(same {len(both)} repos, from scratch).")
-    model = rows[-1]["model"]
-    return (f"## Results ({model})\n\n" + "\n".join(lines) + "\n\n" + "\n".join(summary) +
+    models = ", ".join(sorted({str(r.get("model")) for r in rows}))
+    return (f"## Results ({models})\n\n" + "\n".join(lines) + "\n\n" + "\n".join(summary) +
             "\n\nMutation score = share of small injected bugs (mutmut) that make at least one test fail; "
             "it shows whether tests check behaviour, not just run lines. Coverage and mutation score are "
             "measured on the selected modules with the repo's own tests removed. "

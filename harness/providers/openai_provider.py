@@ -23,6 +23,13 @@ DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 GROQ_BASE_URL = "https://api.groq.com/openai/v1"
 DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
 GROQ_TOKENS_PER_MINUTE = 8000
+# Every Groq chat model has the same 8,000 tokens/minute free limit, and Groq refuses (HTTP 413)
+# any single request bigger than that, counting the reply's max size too. So requests are kept
+# under GROQ_MAX_REQUEST_TOKENS: small batches, partial file reads, and a trimmed history.
+GROQ_MAX_REQUEST_TOKENS = 6500
+GROQ_MAX_OUTPUT_TOKENS = 2048   # reply room always kept free
+GROQ_TOTAL_TOKENS = 7600        # input + reply room, a little under the 8,000 limit
+CHARS_PER_TOKEN = 3.2  # rough and on the safe side for code and JSON
 
 # Ollama: runs models on your own computer, free and with no limits (but slower).
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
@@ -30,6 +37,9 @@ DEFAULT_OLLAMA_MODEL = "qwen3:8b"
 
 
 class OpenAICompatibleProvider(LLMProvider):
+    max_request_tokens: int = 0   # 0 = no size limit per request
+    extra_args: dict = {}         # extra request fields, e.g. max_completion_tokens (replace, don't mutate)
+
     def __init__(self, model: str, api_key: str | None = None,
                  base_url: str | None = None, name: str = "openai") -> None:
         from openai import OpenAI  # imported lazily so it stays optional
@@ -60,6 +70,13 @@ class OpenAICompatibleProvider(LLMProvider):
                        api_key=os.getenv("GROQ_API_KEY"), base_url=GROQ_BASE_URL, name="groq")
         provider.min_interval = 2.5  # under 30 requests a minute
         provider.tokens_per_minute = GROQ_TOKENS_PER_MINUTE
+        provider.max_request_tokens = GROQ_MAX_REQUEST_TOKENS
+        provider.extra_args = {"max_completion_tokens": GROQ_MAX_OUTPUT_TOKENS}
+        if provider.model.startswith("openai/gpt-oss"):
+            provider.extra_args["reasoning_effort"] = "low"  # reasoning counts as output tokens
+        provider.batch_size = 2
+        provider.max_read_chars = 6000
+        provider.max_context_chars = 6000
         return provider
 
     @classmethod
@@ -106,9 +123,43 @@ class OpenAICompatibleProvider(LLMProvider):
                                            f"{args.get('path', 'the file')}; use read_file to see it>")
                         fn["arguments"] = json.dumps(args)
 
+    def estimate_tokens(self) -> int:
+        return int(len(json.dumps(self.messages) + json.dumps(self.tools)) / CHARS_PER_TOKEN)
+
+    def fit_request(self) -> None:
+        """Shrink the history until one request fits under max_request_tokens.
+
+        First halve the biggest tool results (the latest one too), then drop the oldest
+        exchanges. The system prompt, the task and the latest exchange always stay.
+        """
+        limit = int(os.getenv("LLM_MAX_REQUEST_TOKENS") or self.max_request_tokens or 0)
+        if not limit:
+            return
+        budget = limit - int(self.extra_args.get("max_completion_tokens", 0))
+        while self.estimate_tokens() > budget:
+            tool_msgs = [m for m in self.messages if m.get("role") == "tool"
+                         and len(m.get("content") or "") > 600]
+            if tool_msgs:
+                m = max(tool_msgs, key=lambda m: len(m["content"]))
+                keep = len(m["content"]) // 2
+                m["content"] = (m["content"][:keep] + "\n[cut to fit the free tier's request size; "
+                                "use read_file with start_line/end_line for a smaller part]")
+                continue
+            rounds = [i for i, m in enumerate(self.messages) if m.get("role") == "assistant"]
+            if len(rounds) < 2:
+                return  # nothing left to drop; the API will say if it is still too big
+            start, end = rounds[0], rounds[1]
+            del self.messages[start:end]
+
     def next_turn(self) -> LLMTurn:
         self.compact_history()
+        self.fit_request()
         kwargs = {"tools": self.tools} if self.tools else {}  # tools=[] is rejected by some APIs
+        kwargs.update(self.extra_args)
+        if self.max_request_tokens and "max_completion_tokens" in kwargs:
+            # give the reply whatever room this request leaves (a one-shot test file needs a lot)
+            room = GROQ_TOTAL_TOKENS - self.estimate_tokens()
+            kwargs["max_completion_tokens"] = max(kwargs["max_completion_tokens"], room)
         response = self.call_api(self.client.chat.completions.create,
                                  model=self.model, messages=self.messages, **kwargs)
         choice = response.choices[0]
@@ -144,7 +195,7 @@ class OpenAICompatibleProvider(LLMProvider):
                     f"and check `ollama pull {self.model}` has finished.")
         if getattr(exc, "status_code", None) == 413:
             message += ("\nOne request was bigger than the free tier allows per minute. "
-                        "Try a smaller --batch-size, or another model with --model.")
+                        "Try --batch-size 1, or set LLM_MAX_REQUEST_TOKENS=6000 in .env.")
         if getattr(exc, "status_code", None) == 404:
             message += f"\nModel '{self.model}' was not found for your key."
             try:

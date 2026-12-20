@@ -85,3 +85,19 @@ def test_failed_repo_is_flagged_not_averaged(eval_env):
     assert "Not counted in the averages" in table and "bad / agent: error" in table
     assert "(1 repos, averages)" in table          # only 'good' is averaged
     assert "same 1 repos" in table
+
+
+class OtherModelLLM(FakeLLM):
+    model = "openai/gpt-oss-120b"
+
+
+def test_table_shows_models_and_skips_mixed_comparisons(eval_env):
+    runner = LocalRunner()
+    repo = {"name": "practice", "tag": "local", "mutate": []}
+    run_eval.run_method("baseline", repo, FakeLLM(), runner, 0.25, False, False)
+    run_eval.run_method("agent", repo, OtherModelLLM(), runner, 0.25, False, False)
+    table = run_eval.results_table()
+    assert "## Results (gemini-3.5-flash-lite, openai/gpt-oss-120b)" in table
+    assert "| practice | agent | openai/gpt-oss-120b |" in table
+    assert "Not compared" in table and "averages" not in table.split("Not compared")[1].split("\n")[0]
+    assert "(1 repos, averages)" not in table

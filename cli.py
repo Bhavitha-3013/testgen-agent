@@ -35,8 +35,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--max-steps", type=int, default=None,
                    help=f"steps per conversation (default {DEFAULT_MAX_STEPS} with --target, "
                         f"{DEFAULT_STEPS_PER_BATCH} per module batch otherwise)")
-    p.add_argument("--batch-size", type=int, default=DEFAULT_BATCH_SIZE,
-                   help="functions per conversation in whole-repo mode")
+    p.add_argument("--batch-size", type=int, default=None,
+                   help=f"functions per conversation in whole-repo mode (default {DEFAULT_BATCH_SIZE}, "
+                        "2 for groq)")
     p.add_argument("--max-cost", type=float, default=None,
                    help="stop when the LLM cost reaches this many US dollars, e.g. 0.50")
     p.add_argument("--max-tokens", type=int, default=None,
@@ -105,6 +106,8 @@ def main(argv: list[str] | None = None) -> int:
     toolbox = Toolbox(repo, runner=runner)
     protect: set[str] = set()
     provider = make_provider(args.provider, args.model)
+    if provider.max_read_chars:
+        toolbox.max_read_chars = provider.max_read_chars
     tracker = Tracker(verbose=not args.quiet, color=not args.no_color and sys.stdout.isatty(),
                       model=provider.model, max_cost_usd=args.max_cost,
                       max_tokens=args.max_tokens, free=args.provider in FREE_PROVIDERS)
@@ -123,7 +126,8 @@ def main(argv: list[str] | None = None) -> int:
                 tracker.set_budget(args.max_cost, args.max_tokens, share=0.7)
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
-                               batch_size=args.batch_size, log=print)
+                               batch_size=args.batch_size or provider.batch_size or DEFAULT_BATCH_SIZE,
+                               log=print)
             tracker.meta["plan"] = {
                 "baseline": plan.baseline.summary(),
                 "skipped_modules": plan.skipped,

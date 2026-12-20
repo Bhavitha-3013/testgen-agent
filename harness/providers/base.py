@@ -83,6 +83,11 @@ class LLMProvider(ABC):
     model: str = ""
     min_interval: float = 0.0   # seconds between calls (keeps free tiers under their rate limit)
     tokens_per_minute: int = 0  # 0 = no token pacing; free tiers cap tokens per minute too
+    # Hints for providers with a small per-request limit (Groq's free tier: 8,000 tokens a minute,
+    # so one request must fit in that). None = the harness defaults.
+    batch_size: int | None = None      # functions per conversation
+    max_read_chars: int | None = None  # how much of a file one read_file returns
+    max_context_chars: int | None = None  # size of the code context in each task prompt
     _last_call: float = 0.0
     _token_log: list | None = None  # (time, tokens) for calls in the last minute
 

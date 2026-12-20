@@ -68,6 +68,7 @@ class Toolbox:
     rejected_writes: int = 0
     rejected_tests: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", why)
     focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
+    max_read_chars: int = MAX_READ_CHARS  # smaller for free tiers with tiny per-minute limits
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -104,11 +105,14 @@ class Toolbox:
             ),
             ToolSpec(
                 "read_file",
-                "Read a text file from the repository. Returns the content with line numbers.",
+                "Read a text file from the repository. Returns the content with line numbers. "
+                "Long files are cut off; pass start_line/end_line to read a part.",
                 {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "Repo-relative file path."}
+                        "path": {"type": "string", "description": "Repo-relative file path."},
+                        "start_line": {"type": "integer", "description": "Optional first line (1-based)."},
+                        "end_line": {"type": "integer", "description": "Optional last line."},
                     },
                     "required": ["path"],
                     "additionalProperties": False,
@@ -178,7 +182,7 @@ class Toolbox:
 
     # ---- tools -------------------------------------------------------------
     def list_files(self, directory: str = ".") -> str:
-        base = self._resolve(directory)
+        base = self._resolve(directory if isinstance(directory, str) and directory.strip() else ".")
         if not base.is_dir():
             raise ToolError(f"'{directory}' is not a directory")
         entries: list[str] = []
@@ -193,7 +197,8 @@ class Toolbox:
                     return "\n".join(entries)
         return "\n".join(entries) if entries else "(no files)"
 
-    def read_file(self, path: str) -> str:
+    def read_file(self, path: str, start_line: int | None = None,
+                  end_line: int | None = None) -> str:
         target = self._resolve(path)
         if not target.is_file():
             raise ToolError(f"file '{path}' does not exist")
@@ -201,10 +206,20 @@ class Toolbox:
             text = target.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             raise ToolError(f"'{path}' is not a UTF-8 text file") from None
-        if len(text) > MAX_READ_CHARS:
-            text = text[:MAX_READ_CHARS] + f"\n... [file truncated at {MAX_READ_CHARS} chars]"
-        numbered = "\n".join(f"{i:4d} | {line}" for i, line in enumerate(text.splitlines(), 1))
-        return numbered or "(empty file)"
+        lines = text.splitlines()
+        first = max(1, int(start_line or 1))
+        last = min(len(lines), int(end_line or len(lines)))
+        out: list[str] = []
+        size = 0
+        for i in range(first, last + 1):
+            row = f"{i:4d} | {lines[i - 1]}"
+            if size + len(row) > self.max_read_chars:
+                out.append(f"... [stopped at line {i - 1} of {len(lines)} to save tokens; "
+                           f"read_file with start_line={i} to see more]")
+                break
+            out.append(row)
+            size += len(row) + 1
+        return "\n".join(out) or "(empty file)"
 
     def write_test_file(self, path: str, content: str) -> str:
         target = self._resolve(path)

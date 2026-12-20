@@ -253,3 +253,31 @@ def test_tokens_per_minute_pacing(monkeypatch):
     provider.record_tokens(9000)
     provider.call_api(lambda: "x", sleep=waits.append)
     assert len(waits) == 1
+
+
+def test_groq_requests_are_shrunk_to_fit_the_free_tier(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    monkeypatch.delenv("LLM_MAX_REQUEST_TOKENS", raising=False)
+    from harness.providers.openai_provider import OpenAICompatibleProvider as O
+    provider = O.groq()
+    assert provider.extra_args["max_completion_tokens"] == 2048
+    assert provider.extra_args["reasoning_effort"] == "low"
+    assert provider.batch_size == 2 and provider.max_read_chars == 6000
+
+    provider.start("system", "task", [])
+    big = "x" * 30_000
+    for i in range(3):  # three rounds, each with a large file read
+        provider.messages.append({"role": "assistant", "tool_calls": [
+            {"id": f"c{i}", "type": "function", "function": {"name": "read_file", "arguments": "{}"}}]})
+        provider.messages.append({"role": "tool", "tool_call_id": f"c{i}", "content": big})
+    provider.fit_request()
+    assert provider.estimate_tokens() <= provider.max_request_tokens - 2048
+    assert provider.messages[0]["content"] == "system" and provider.messages[1]["content"] == "task"
+    assert provider.messages[-1]["role"] == "tool"            # still a valid conversation
+    assert "cut to fit" in provider.messages[-1]["content"]
+
+
+def test_qwen_on_groq_gets_no_gpt_oss_only_settings(monkeypatch):
+    monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    from harness.providers.openai_provider import OpenAICompatibleProvider as O
+    assert "reasoning_effort" not in O.groq("qwen/qwen3.8-27b").extra_args

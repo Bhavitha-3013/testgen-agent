@@ -98,6 +98,11 @@ def kill_mutants(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modu
             continue
         test_file = _test_file_for(module, 1, toolbox).replace(".py", "_mutants.py")
         diffs = "\n\n".join(f"Change {i}:\n```diff\n{m['diff']}\n```" for i, m in enumerate(chosen, 1))
+        while provider.max_context_chars and len(diffs) > provider.max_context_chars and len(chosen) > 1:
+            chosen = chosen[:-1]  # small free tiers: fewer changes per request
+            diffs = "\n\n".join(f"Change {i}:\n```diff\n{m['diff']}\n```"
+                                  for i, m in enumerate(chosen, 1))
+            result.modules[module]["shown"] = len(chosen)
         tracker.module = module
         toolbox.focus = {module}
         run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,

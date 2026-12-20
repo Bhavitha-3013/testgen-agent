@@ -115,3 +115,20 @@ def test_bad_tests_are_dropped_and_good_ones_kept(repo):
     text = (repo / "tests" / "test_mix.py").read_text()
     assert "test_good" in text and "test_lazy" not in text
     assert box.rejected_tests == [("tests/test_mix.py::test_lazy", "no assertions")]
+
+
+def test_read_file_parts_and_limit(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "big.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 401)))
+    tb = Toolbox(tmp_path, max_read_chars=200)
+    out = tb.read_file("big.py")
+    assert out.startswith("   1 | x1 = 1") and "read_file with start_line=" in out
+    assert len(out) < 400
+    part = tb.read_file("big.py", start_line=300, end_line=302)
+    assert part.splitlines() == [" 300 | x300 = 300", " 301 | x301 = 301", " 302 | x302 = 302"]
+
+
+def test_list_files_with_empty_directory_lists_the_root(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("")
+    assert "a.py" in Toolbox(tmp_path).list_files("")
