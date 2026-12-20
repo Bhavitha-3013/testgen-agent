@@ -101,3 +101,14 @@ def test_table_shows_models_and_skips_mixed_comparisons(eval_env):
     assert "| practice | agent | openai/gpt-oss-120b |" in table
     assert "Not compared" in table and "averages" not in table.split("Not compared")[1].split("\n")[0]
     assert "(1 repos, averages)" not in table
+
+
+def test_averages_are_per_model(eval_env):
+    runner = LocalRunner()
+    for name, llm in (("one", FakeLLM()), ("two", OtherModelLLM())):
+        repo = {"name": name, "tag": "x", "mutate": []}
+        for method in ("baseline", "agent"):
+            run_eval.run_method(method, repo, llm, runner, 0.25, False, False)
+    table = run_eval.results_table()
+    assert "### gemini-3.5-flash-lite" in table and "### openai/gpt-oss-120b" in table
+    assert "(2 repos, averages)" not in table and table.count("(1 repos, averages)") == 4

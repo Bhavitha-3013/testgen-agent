@@ -105,10 +105,19 @@ def kill_mutants(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modu
             result.modules[module]["shown"] = len(chosen)
         tracker.module = module
         toolbox.focus = {module}
-        run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,
-                                                  import_path=import_path(module), diffs=diffs),
-                  steps, tracker)
-        if (toolbox.repo_root / test_file).exists():
+        toolbox.default_test_file = test_file
+        res = run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,
+                                                        import_path=import_path(module), diffs=diffs),
+                        steps, tracker)
+        info = result.modules[module]
+        info["status"] = res.status
+        if res.error:
+            info["error"] = res.error[:500]
+        written = (toolbox.repo_root / test_file).exists()
+        if written:
             result.protected_files.append(test_file)
+        info["file_written"] = written
+        log(f"  mutant round {module}: {res.status}"
+            + ("" if written else " (no test file written)") + (f"; {res.error[:200]}" if res.error else ""))
     toolbox.focus = None
     return result

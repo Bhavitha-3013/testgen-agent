@@ -30,6 +30,30 @@ GROQ_MAX_REQUEST_TOKENS = 6500
 GROQ_MAX_OUTPUT_TOKENS = 2048   # reply room always kept free
 GROQ_TOTAL_TOKENS = 7600        # input + reply room, a little under the 8,000 limit
 CHARS_PER_TOKEN = 3.2  # rough and on the safe side for code and JSON
+# Groq checks tool calls itself and answers HTTP 400 when a call is malformed. Instead of ending
+# the conversation, the error goes back to the model, which tries again (this many times).
+TOOL_CALL_RETRIES = 3
+BAD_TOOL_CALL_MARKERS = ("tool_use_failed", "Tool call validation failed",
+                         "Failed to parse tool call arguments")
+
+
+def is_bad_tool_call(exc: Exception) -> bool:
+    return getattr(exc, "status_code", None) == 400 and \
+        any(m in str(exc) + str(getattr(exc, "body", "")) for m in BAD_TOOL_CALL_MARKERS)
+
+
+def bad_tool_call_feedback(exc: Exception) -> str:
+    text = str(exc)
+    hint = ""
+    if "parse tool call arguments as JSON" in text:
+        hint = (" The arguments were not valid JSON, probably because the reply was too long and "
+                "got cut off. Write fewer tests per file (at most 6), and use a second test file "
+                "for more.")
+    message = text.split("{'message'")[0].strip()[:400]
+    return (f"Your last tool call was rejected: {message}.{hint} Call the tool again with valid "
+            "JSON and only the parameter names listed in the tool's schema "
+            "(list_files: directory; read_file: path, start_line, end_line; "
+            "write_test_file: path, content; run_tests: path).")
 
 # Ollama: runs models on your own computer, free and with no limits (but slower).
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
@@ -160,8 +184,18 @@ class OpenAICompatibleProvider(LLMProvider):
             # give the reply whatever room this request leaves (a one-shot test file needs a lot)
             room = GROQ_TOTAL_TOKENS - self.estimate_tokens()
             kwargs["max_completion_tokens"] = max(kwargs["max_completion_tokens"], room)
-        response = self.call_api(self.client.chat.completions.create,
-                                 model=self.model, messages=self.messages, **kwargs)
+        for attempt in range(TOOL_CALL_RETRIES + 1):
+            try:
+                response = self.call_api(self.client.chat.completions.create,
+                                         model=self.model, messages=self.messages, **kwargs)
+                break
+            except Exception as exc:
+                if attempt == TOOL_CALL_RETRIES or not is_bad_tool_call(exc):
+                    raise
+                self.record_tokens(self.estimate_tokens())  # the failed call still used tokens
+                print(f"  ... the model made a malformed tool call; asking it to try again "
+                      f"({attempt + 1}/{TOOL_CALL_RETRIES})", flush=True)
+                self.messages.append({"role": "user", "content": bad_tool_call_feedback(exc)})
         choice = response.choices[0]
         msg = choice.message
         record = msg.model_dump(exclude_none=True)

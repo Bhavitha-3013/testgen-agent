@@ -35,7 +35,7 @@ def test_anthropic_round_trip(repo):
     assert turn.tool_calls[0].name == "list_files" and turn.tool_calls[0].id == "tu_1"
     assert (turn.input_tokens, turn.output_tokens) == (100, 20)
     sent = calls[0]
-    assert sent["tools"][0]["input_schema"]["required"] == ["directory"]
+    assert "directory" in sent["tools"][0]["input_schema"]["properties"]
     assert sent["output_config"] == {"effort": "low"}
     assert provider.messages[1] == {"role": "assistant", "content": content}  # kept unchanged
 
@@ -281,3 +281,53 @@ def test_qwen_on_groq_gets_no_gpt_oss_only_settings(monkeypatch):
     monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
     from harness.providers.openai_provider import OpenAICompatibleProvider as O
     assert "reasoning_effort" not in O.groq("qwen/qwen3.8-27b").extra_args
+
+
+def test_malformed_tool_call_is_sent_back_for_another_try(repo):
+    class BadRequest(Exception):
+        status_code = 400
+
+    ok_msg = NS(content="done", tool_calls=None,
+                model_dump=lambda exclude_none: {"role": "assistant", "content": "done"})
+    ok = NS(choices=[NS(message=ok_msg, finish_reason="stop")],
+            usage=NS(prompt_tokens=10, completion_tokens=2, total_tokens=12))
+    errors = [BadRequest("Error code: 400 - Failed to parse tool call arguments as JSON "
+                         "{'message': 'Failed to parse tool call arguments as JSON', 'code': 'tool_use_failed'}")]
+    seen = []
+
+    def create(**kw):
+        seen.append([m.get("content") for m in kw["messages"]])
+        if errors:
+            raise errors.pop()
+        return ok
+
+    provider = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+    provider.client = NS(chat=NS(completions=NS(create=create)))
+    provider.model, provider.name = "openai/gpt-oss-120b", "groq"
+    provider.start("sys", "task", Toolbox(repo).specs())
+    turn = provider.next_turn()
+    assert turn.text == "done" and len(seen) == 2
+    assert "rejected" in seen[1][-1] and "fewer tests" in seen[1][-1]
+
+    def always_bad(**kw):
+        raise BadRequest("Error code: 400 - Tool call validation failed")
+    provider.client = NS(chat=NS(completions=NS(create=always_bad)))
+    with pytest.raises(BadRequest):
+        provider.next_turn()
+
+
+def test_other_bad_requests_are_not_retried(repo):
+    class BadRequest(Exception):
+        status_code = 400
+    calls = []
+
+    def create(**kw):
+        calls.append(1)
+        raise BadRequest("Error code: 400 - invalid model")
+    provider = OpenAICompatibleProvider.__new__(OpenAICompatibleProvider)
+    provider.client = NS(chat=NS(completions=NS(create=create)))
+    provider.model, provider.name = "m", "groq"
+    provider.start("sys", "task", [])
+    with pytest.raises(BadRequest):
+        provider.next_turn()
+    assert len(calls) == 1

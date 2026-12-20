@@ -101,6 +101,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
                 mround = kill_mutants(provider, toolbox, tracker, [p.module for p in plan.plans])
                 protect = set(mround.protected_files)
                 mutant_info = {"modules": mround.modules, "files": mround.protected_files}
+                errors += [f"mutant round {m}: {i['error']}" for m, i in mround.modules.items()
+                           if i.get("error")]
             if toolbox.files_written:
                 curation = curate(toolbox, protect)
                 mutant_info["tests_kept"] = sum(1 for k in curation.kept
@@ -168,6 +170,10 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     if method == "agent" and result["kill_mutants"]:
         print(f"   mutant round: {len(mutant_info['modules'])} modules checked, "
               f"{mutant_info['tests_kept']} mutant-catching tests kept")
+        for m, i in mutant_info["modules"].items():
+            if not i.get("file_written", True) or i.get("status") not in (None, "finished"):
+                print(f"     {m}: {i.get('status')}, showed {i.get('shown')} changes, "
+                      f"test file written: {i.get('file_written')}")
     for e in errors[:3]:
         print(f"   ! {e[:300]}")
     return result
@@ -236,16 +242,20 @@ def results_table() -> str:
             why = next(p for p in r["problems"] if p.startswith("mutation testing failed"))
             summary.append(f"- {r['repo']} / {r['method']}: {why.splitlines()[0][:200]}")
         summary.append("")
-    for method in ("baseline", "agent"):
-        mine = [r for r in rows if r["method"] == method and r["repo"] in both]
-        if not mine:
-            continue
-        summary.append(f"- **{method}** ({len(mine)} repos, averages): mutation score {_avg_mut(mine)}, "
-                       f"coverage {_avg(mine, 'coverage'):.0f}%, pass rate {_avg(mine, 'pass_rate'):.0f}%, "
-                       f"{sum(r['tests'] for r in mine)} tests, cost ₹{sum(r['cost_inr'] or 0 for r in mine):.2f}")
-    if both:
-        b = [r for r in rows if r["repo"] in both and r["method"] == "baseline"]
-        a = [r for r in rows if r["repo"] in both and r["method"] == "agent"]
+    # Averages are per model: numbers from different models are never averaged together.
+    by_model: dict[str, list[str]] = {}
+    for repo in both:
+        by_model.setdefault(str(ok[(repo, "agent")]), []).append(repo)
+    for model, repos in sorted(by_model.items()):
+        summary.append(f"\n### {model}\n")
+        mine_rows = [r for r in rows if r["repo"] in repos and str(r.get("model")) == model]
+        for method in ("baseline", "agent"):
+            mine = [r for r in mine_rows if r["method"] == method]
+            summary.append(f"- **{method}** ({len(mine)} repos, averages): mutation score {_avg_mut(mine)}, "
+                           f"coverage {_avg(mine, 'coverage'):.0f}%, pass rate {_avg(mine, 'pass_rate'):.0f}%, "
+                           f"{sum(r['tests'] for r in mine)} tests, cost ₹{sum(r['cost_inr'] or 0 for r in mine):.2f}")
+        b = [r for r in mine_rows if r["method"] == "baseline"]
+        a = [r for r in mine_rows if r["method"] == "agent"]
         has_mut = lambda r: bool(r.get("mutation") and r["mutation"].get("score") is not None)  # noqa: E731
         mut_repos = sorted({r["repo"] for r in b if has_mut(r)} & {r["repo"] for r in a if has_mut(r)})
         mb = [r for r in b if r["repo"] in mut_repos]
@@ -255,7 +265,7 @@ def results_table() -> str:
             f"TestPilot {_avg_mut(ma)}** (on {', '.join(mut_repos) or 'no repos yet'}). Coverage {_avg(b, 'coverage'):.0f}% → {_avg(a, 'coverage'):.0f}%, "
             f"tests {sum(r['tests'] for r in b)} → {sum(r['tests'] for r in a)}, "
             f"pass rate {_avg(b, 'pass_rate'):.0f}% → {_avg(a, 'pass_rate'):.0f}% "
-            f"(same {len(both)} repos, from scratch).")
+            f"(same {len(repos)} repos, from scratch, {model}).")
     models = ", ".join(sorted({str(r.get("model")) for r in rows}))
     return (f"## Results ({models})\n\n" + "\n".join(lines) + "\n\n" + "\n".join(summary) +
             "\n\nMutation score = share of small injected bugs (mutmut) that make at least one test fail; "

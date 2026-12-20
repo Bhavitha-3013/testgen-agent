@@ -10,6 +10,7 @@ Safety rules (enforced here, not trusted to the model):
 
 from __future__ import annotations
 
+import inspect
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,18 @@ from harness.results import TestReport
 from harness.sandbox import LocalRunner, Runner, SandboxError
 
 MAX_READ_CHARS = 50_000
+
+# Other names models use for our parameters (seen from gpt-oss on Groq, among others).
+ARG_ALIASES: dict[str, dict[str, str]] = {
+    "list_files": {"path": "directory", "dir": "directory", "folder": "directory",
+                   "directory_path": "directory"},
+    "read_file": {"file": "path", "file_path": "path", "filename": "path", "start": "start_line",
+                  "end": "end_line", "line_start": "start_line", "line_end": "end_line"},
+    "write_test_file": {"file": "path", "file_path": "path", "filename": "path",
+                        "test_file": "path", "code": "content", "text": "content",
+                        "source": "content", "contents": "content"},
+    "run_tests": {"file": "path", "file_path": "path", "test_path": "path", "target": "path"},
+}
 MAX_OUTPUT_CHARS = 6_000
 MAX_LIST_ENTRIES = 300
 MAX_REPAIR_ATTEMPTS = 3  # a test may fail this many times after its first failure, then it's deleted
@@ -69,6 +82,7 @@ class Toolbox:
     rejected_tests: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", why)
     focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
     max_read_chars: int = MAX_READ_CHARS  # smaller for free tiers with tiny per-minute limits
+    default_test_file: str | None = None  # the file the current task asks for (if path is left out)
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -99,8 +113,7 @@ class Toolbox:
                             "description": "Repo-relative directory. Use '.' for the repo root.",
                         }
                     },
-                    "required": ["directory"],
-                    "additionalProperties": False,
+                    "required": [],
                 },
             ),
             ToolSpec(
@@ -115,7 +128,6 @@ class Toolbox:
                         "end_line": {"type": "integer", "description": "Optional last line."},
                     },
                     "required": ["path"],
-                    "additionalProperties": False,
                 },
             ),
             ToolSpec(
@@ -129,12 +141,12 @@ class Toolbox:
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Repo-relative path, e.g. tests/test_calculator.py",
+                            "description": "Repo-relative path, e.g. tests/test_calculator.py "
+                                           "(defaults to the file named in your task)",
                         },
                         "content": {"type": "string", "description": "Full file content."},
                     },
-                    "required": ["path", "content"],
-                    "additionalProperties": False,
+                    "required": ["content"],
                 },
             ),
             ToolSpec(
@@ -150,17 +162,36 @@ class Toolbox:
                             "description": "Repo-relative test file or directory, e.g. tests/",
                         }
                     },
-                    "required": ["path"],
-                    "additionalProperties": False,
+                    "required": [],
                 },
             ),
         ]
 
     # ---- dispatch ----------------------------------------------------------
+    def normalize_arguments(self, name: str, arguments: Any) -> dict[str, Any]:
+        """Forgive common slips: other names for a parameter (file_path for path), and extra
+        parameters the tool doesn't have (depth, recursive), which are dropped."""
+        if not isinstance(arguments, dict):
+            return {}
+        aliases = ARG_ALIASES.get(name, {})
+        allowed = set(inspect.signature(self._impls[name]).parameters)
+        out: dict[str, Any] = {}
+        for key, value in arguments.items():
+            key = aliases.get(key, key)
+            if key in allowed and key not in out:
+                out[key] = value
+        return out
+
     def execute(self, call_id: str, name: str, arguments: dict[str, Any]) -> ToolResult:
         impl = self._impls.get(name)
         if impl is None:
-            return ToolResult(call_id, name, f"Unknown tool '{name}'.", is_error=True)
+            return ToolResult(call_id, name, f"Unknown tool '{name}'. Tools: "
+                              f"{', '.join(self._impls)}.", is_error=True)
+        if isinstance(arguments, dict) and "__invalid_json__" in arguments:
+            return ToolResult(call_id, name, "The arguments were not valid JSON (often because the "
+                              "reply was cut off). Call the tool again; if you were writing a file, "
+                              "write fewer tests per file.", is_error=True)
+        arguments = self.normalize_arguments(name, arguments)
         try:
             return ToolResult(call_id, name, impl(**arguments))
         except ToolError as exc:
@@ -221,7 +252,12 @@ class Toolbox:
             size += len(row) + 1
         return "\n".join(out) or "(empty file)"
 
-    def write_test_file(self, path: str, content: str) -> str:
+    def write_test_file(self, path: str | None = None, content: str | None = None) -> str:
+        if not isinstance(content, str) or not content.strip():
+            raise ToolError("write_test_file needs `content`: the full text of the test file")
+        path = path or self.default_test_file
+        if not path:
+            raise ToolError("write_test_file needs `path`, e.g. tests/test_module.py")
         target = self._resolve(path)
         rel = self._rel(target)
         if not rel.startswith("tests/"):
@@ -258,7 +294,7 @@ class Toolbox:
         return f"Wrote {rel} ({len(tests) - len(issues)} tests).{note}"
 
     def run_tests(self, path: str = "tests/") -> str:
-        target = self._resolve(path)
+        target = self._resolve(path or "tests/")
         if not target.exists():
             raise ToolError(f"'{path}' does not exist")
         try:

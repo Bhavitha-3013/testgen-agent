@@ -116,6 +116,7 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
         tracker.module = module
         toolbox.focus = {module}
         test_file = _test_file_for(module, index, toolbox)
+        toolbox.default_test_file = test_file
         names = ", ".join(t.qualname for t in batch)
         log(f"\n=== {module} ({index}/{count}): {names}")
         task = TASK.format(module=module, test_file=test_file, context=build_context(

@@ -132,3 +132,21 @@ def test_list_files_with_empty_directory_lists_the_root(tmp_path):
     from harness.tools import Toolbox
     (tmp_path / "a.py").write_text("")
     assert "a.py" in Toolbox(tmp_path).list_files("")
+
+
+def test_tool_arguments_are_forgiving(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = Toolbox(tmp_path)
+    r = tb.execute("1", "list_files", {"path": ".", "depth": 2})       # gpt-oss's guess
+    assert not r.is_error and "a.py" in r.content
+    r = tb.execute("2", "read_file", {"file_path": "a.py"})
+    assert not r.is_error and "x = 1" in r.content
+    tb.default_test_file = "tests/test_a.py"
+    r = tb.execute("3", "write_test_file",
+                   {"content": "from a import x\n\ndef test_x():\n    assert x == 1\n"})
+    assert not r.is_error and (tmp_path / "tests" / "test_a.py").exists()
+    r = tb.execute("4", "write_test_file", {"__invalid_json__": '{"path": "tests/'})
+    assert r.is_error and "not valid JSON" in r.content
+    r = tb.execute("5", "write_test_file", {"path": "tests/test_b.py"})
+    assert r.is_error and "content" in r.content
