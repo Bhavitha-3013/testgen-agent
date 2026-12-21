@@ -64,6 +64,30 @@ def ensure_clone(repo: dict) -> Path:
     return dest
 
 
+ACCOUNT_PROBLEMS = {
+    401: "the API key was refused (HTTP 401). Check the key in .env.",
+    402: "the provider wants a paid plan for API use (HTTP 402). This key can't be used for free.",
+    403: "this key isn't allowed to use this model (HTTP 403). Check the key or pick --model.",
+}
+
+
+def account_problem(errors: list[str]) -> int | None:
+    """401/402/403 in the errors: retrying won't help, so the eval should stop."""
+    for code in ACCOUNT_PROBLEMS:
+        if any(f"Error code: {code}" in e for e in errors):
+            return code
+    return None
+
+
+def why_no_call(errors: list[str]) -> str:
+    code = account_problem(errors)
+    if code:
+        return ACCOUNT_PROBLEMS[code]
+    if any("429" in e for e in errors):
+        return "rate limit or the daily free quota (HTTP 429). Wait a while, then re-run this repo."
+    return "see the error below."
+
+
 def run_method(method: str, repo: dict, provider, runner, max_cost: float,
                mutation: bool, verbose: bool, kill: bool = True,
                max_tokens: int | None = None, draft: bool = True) -> dict:
@@ -140,8 +164,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     elif errors:
         status = "error"
         if not tracker.steps:
-            errors.insert(0, "no LLM call succeeded: usually a rate limit or the daily free quota "
-                             "(HTTP 429). Wait a while, then re-run this repo.")
+            errors.insert(0, "no LLM call succeeded: " + why_no_call(errors))
     else:
         status = "no tests"
         errors.append(f"no tests were written ({final.summary()}). pytest output: "
@@ -169,7 +192,12 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
         "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     RESULTS.mkdir(parents=True, exist_ok=True)
-    (RESULTS / f"{repo['name']}__{method}.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    target = RESULTS / f"{repo['name']}__{method}.json"
+    if not tracker.steps and target.exists():
+        # no LLM call worked (key, billing, quota): keep the earlier result instead of erasing it
+        target = RESULTS / f"{repo['name']}__{method}.failed.txt"
+        print(f"   (kept the earlier result; this failed run is in {target.name})")
+    target.write_text(json.dumps(result, indent=2), encoding="utf-8")
     print(f"=> {method}: {status}; coverage {result['coverage']:.0f}%, {final.summary()}, "
           f"cost ${cost or 0:.4f}, {seconds:.0f}s")
     if result["mutate_coverage"]:
@@ -345,9 +373,13 @@ def main(argv: list[str] | None = None) -> int:
     for name in names:
         repo = next(r for r in repos if r["name"] == name)
         for method in methods:
-            run_method(method, repo, provider, runner, args.max_cost,
-                       not args.no_mutation, args.verbose, kill=not args.no_kill_mutants,
-                       max_tokens=max_tokens, draft=not args.no_draft)
+            result = run_method(method, repo, provider, runner, args.max_cost,
+                                not args.no_mutation, args.verbose, kill=not args.no_kill_mutants,
+                                max_tokens=max_tokens, draft=not args.no_draft)
+            code = account_problem(result["problems"]) if not result["llm_calls"] else None
+            if code:
+                print(f"\nStopping: {ACCOUNT_PROBLEMS[code]}", file=sys.stderr)
+                return 2
 
     table = results_table()
     (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")

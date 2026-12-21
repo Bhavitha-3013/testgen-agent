@@ -112,3 +112,34 @@ def test_averages_are_per_model(eval_env):
     table = run_eval.results_table()
     assert "### gemini-3.5-flash-lite" in table and "### openai/gpt-oss-120b" in table
     assert "(2 repos, averages)" not in table and table.count("(1 repos, averages)") == 4
+
+
+class PaywallLLM(FakeLLM):
+    def next_turn(self):
+        raise RuntimeError("APIStatusError: Error code: 402 - You need a subscription to access this API.")
+
+
+def test_paid_plan_error_is_named_and_stops_the_eval(eval_env, monkeypatch):
+    repo = {"name": "pay", "tag": "x", "mutate": []}
+    r = run_eval.run_method("baseline", repo, PaywallLLM(), LocalRunner(), 0.25, False, False)
+    assert "HTTP 402" in r["problems"][0] and "rate limit" not in r["problems"][0]
+
+    ran = []
+    monkeypatch.setattr(run_eval, "load_repos", lambda: [repo, {"name": "two", "tag": "x", "mutate": []}])
+    monkeypatch.setattr(run_eval, "make_provider", lambda *a: PaywallLLM())
+    monkeypatch.setattr(run_eval, "make_runner", lambda *a, **k: LocalRunner())
+    monkeypatch.setattr(run_eval, "require_key", lambda *a: None)
+    real = run_eval.run_method
+    monkeypatch.setattr(run_eval, "run_method", lambda m, repo, *a, **k: ran.append(repo["name"]) or real(m, repo, *a, **k))
+    assert run_eval.main(["all", "--provider", "scripted"]) == 2
+    assert ran == ["pay"]                     # stopped after the first refused call
+
+
+def test_a_run_with_no_working_call_keeps_the_earlier_result(eval_env):
+    repo = {"name": "keep", "tag": "x", "mutate": []}
+    run_eval.run_method("baseline", repo, FakeLLM(), LocalRunner(), 0.25, False, False)
+    run_eval.run_method("baseline", repo, PaywallLLM(), LocalRunner(), 0.25, False, False)
+    saved = json.loads((eval_env / "results" / "keep__baseline.json").read_text())
+    assert saved["status"] == "ok" and saved["llm_calls"] > 0
+    assert (eval_env / "results" / "keep__baseline.failed.txt").exists()
+    assert "| keep | baseline |" in run_eval.results_table()
