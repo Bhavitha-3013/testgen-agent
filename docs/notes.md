@@ -126,6 +126,17 @@ Problems I hit and what I learned. These become interview answers.
 - **A $0 budget never stops.** With free models the cost cap does nothing, so budgets can also be
   set in tokens (`--max-tokens`).
 
+## Draft first, then improve
+
+- **Measure before believing the design.** On Groq, the agent spent its 90,000-token budget in 29
+  calls and kept 9 tests (28% mutation score); one baseline call wrote 67 tests (56%). Each agent
+  call re-sends code and history, so a loop is expensive per test.
+- **Combine instead of choosing.** The agent now starts from the one-shot draft, deletes the draft
+  tests that fail, and spends its loop only on what the draft missed plus the mutant round. The
+  loop is for checking and fixing, not for typing every test.
+- **Report it honestly.** The agent's result now contains the baseline's tests, so "agent beats
+  baseline" partly measures the extra steps on top; `--no-draft` keeps the old comparison.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

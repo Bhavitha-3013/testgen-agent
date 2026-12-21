@@ -17,7 +17,9 @@ from harness.agent_loop import DEFAULT_MAX_STEPS, build_task, run_agent
 from harness.curator import curate
 from harness.mutants import kill_mutants
 from harness.env import MissingKeyError, load_env_file, require_key
-from harness.planner import DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_planned
+from harness.draft import draft_tests, modules_to_draft
+from harness.planner import (DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_planned,
+                             select_modules, source_files)
 from harness.pricing import fmt_money
 from harness.providers import FREE_PROVIDERS, PROVIDERS, make_provider
 from harness.sandbox import DEFAULT_TIMEOUT, DockerRunner, SandboxError, make_runner
@@ -54,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
                    help="keep every test the agent wrote (skip the keep/delete step)")
     p.add_argument("--prune-redundant", action="store_true",
                    help="also delete passing tests that add no new line coverage")
+    p.add_argument("--no-draft", action="store_true",
+                   help="whole-repo mode: don't start with a one-shot test file per module "
+                        "(by default each module not fully covered gets one, and the agent then "
+                        "fills what it misses)")
     p.add_argument("--kill-mutants", action="store_true",
                    help="after writing tests, show the agent code changes its tests miss (mutmut, "
                         "needs Docker) so it adds stronger tests; costs extra time and tokens")
@@ -124,6 +130,13 @@ def main(argv: list[str] | None = None) -> int:
         else:
             if args.kill_mutants:  # keep 30% of the budget for the mutant round
                 tracker.set_budget(args.max_cost, args.max_tokens, share=0.7)
+            if not args.no_draft:
+                skipped, _ = select_modules(repo)
+                modules = modules_to_draft(toolbox, [m for m in source_files(repo) if m not in skipped])
+                print(f"Drafting a one-shot test file for {len(modules)} module(s)...")
+                draft = draft_tests(provider, toolbox, tracker, modules)
+                tracker.meta["draft"] = {"files": draft.files, "tests_written": draft.tests_written,
+                                         "tests_kept": draft.tests_kept}
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
                                batch_size=args.batch_size or provider.batch_size or DEFAULT_BATCH_SIZE,

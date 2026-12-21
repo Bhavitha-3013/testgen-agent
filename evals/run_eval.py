@@ -33,6 +33,7 @@ from harness.mutants import kill_mutants  # noqa: E402
 from harness.env import MissingKeyError, load_env_file, require_key  # noqa: E402
 from harness.planner import run_planned, select_modules, source_files  # noqa: E402
 from harness.pricing import usd_to_inr  # noqa: E402
+from harness.draft import draft_tests  # noqa: E402
 from harness.providers import FREE_PROVIDERS, PROVIDERS, make_provider  # noqa: E402
 from harness.sandbox import DockerRunner, SandboxError, make_runner, mutation_on_passing_tests  # noqa: E402
 from harness.tools import Toolbox  # noqa: E402
@@ -65,7 +66,7 @@ def ensure_clone(repo: dict) -> Path:
 
 def run_method(method: str, repo: dict, provider, runner, max_cost: float,
                mutation: bool, verbose: bool, kill: bool = True,
-               max_tokens: int | None = None) -> dict:
+               max_tokens: int | None = None, draft: bool = True) -> dict:
     print(f"\n######## {repo['name']} / {method} ########")
     ws = make_workspace(ensure_clone(repo), WORKSPACES / method)
     skipped, not_selected = select_modules(ws, repo.get("only"))
@@ -77,6 +78,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
 
     rejected = removed = 0
     mutant_info: dict = {"modules": {}, "files": [], "tests_kept": 0}
+    draft_info: dict = {}
     errors: list[str] = []
     if not modules:
         errors.append("no source modules found to test")
@@ -90,6 +92,11 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             use_kill = kill and isinstance(runner, DockerRunner)
             if use_kill:  # keep 30% of the budget for the mutant round
                 tracker.set_budget(max_cost, max_tokens, share=0.7)
+            if draft and modules:
+                d = draft_tests(provider, toolbox, tracker, modules)
+                draft_info = {"files": d.files, "tests_written": d.tests_written,
+                              "tests_kept": d.tests_kept}
+                errors += d.errors
             plan = run_planned(provider, toolbox, tracker, only=repo.get("only"),
                                **({"batch_size": provider.batch_size} if provider.batch_size else {}))
             tracker.set_budget(max_cost, max_tokens)
@@ -151,6 +158,7 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
         "mutate_coverage": {f.path: f.percent for f in final.files if f.path in repo.get("mutate", [])},
         "kill_mutants": method == "agent" and kill and isinstance(runner, DockerRunner),
         "mutant_round": mutant_info,
+        "draft": draft_info,
         "rejected_at_write": rejected, "removed_by_curation": removed,
         "llm_calls": len(tracker.steps), "input_tokens": tracker.input_tokens,
         "output_tokens": tracker.output_tokens,
@@ -167,6 +175,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     if result["mutate_coverage"]:
         print("   coverage of mutated modules: " +
               ", ".join(f"{m} {c:.0f}%" for m, c in result["mutate_coverage"].items()))
+    if draft_info:
+        print(f"   draft: {draft_info['tests_kept']} of {draft_info['tests_written']} one-shot tests kept")
     if method == "agent" and result["kill_mutants"]:
         print(f"   mutant round: {len(mutant_info['modules'])} modules checked, "
               f"{mutant_info['tests_kept']} mutant-catching tests kept")
@@ -287,6 +297,8 @@ def main(argv: list[str] | None = None) -> int:
                         f"{FREE_TOKEN_BUDGET:,} for free providers ({', '.join(FREE_PROVIDERS)}), "
                         "where cost is always $0")
     p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
+    p.add_argument("--no-draft", action="store_true",
+                   help="agent: start from nothing instead of a one-shot draft per module")
     p.add_argument("--no-kill-mutants", action="store_true",
                    help="agent: skip the mutation-guided repair round")
     p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto")
@@ -335,7 +347,7 @@ def main(argv: list[str] | None = None) -> int:
         for method in methods:
             run_method(method, repo, provider, runner, args.max_cost,
                        not args.no_mutation, args.verbose, kill=not args.no_kill_mutants,
-                       max_tokens=max_tokens)
+                       max_tokens=max_tokens, draft=not args.no_draft)
 
     table = results_table()
     (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")

@@ -34,6 +34,11 @@ tools and logging are hand-built, with no LangChain or CrewAI, so every step is 
 
 Without `--target`, TestPilot plans the work itself instead of letting the model read whole files:
 
+0. **Draft first** (`harness/draft.py`): each module that isn't fully covered gets one one-shot
+   call ("write a complete test file"). The quality filter drops tests that can't catch bugs and
+   the harness deletes the ones that fail. In evaluation a single call like this got more tests
+   and a higher mutation score than the agent's whole budget, so the agent now builds on it.
+   `--no-draft` turns this off.
 1. Runs the existing tests once to get a coverage baseline.
 2. Uses Python's `ast` module to map uncovered lines to the functions they belong to.
 3. For each module, in batches of 5 functions, starts a fresh short conversation whose prompt
@@ -87,7 +92,8 @@ tinydb, inflection, semver, parse, schedule. Each repo is tested **from scratch*
 removed) by two methods on the same modules:
 
 - **baseline**: ask the LLM once per module (whole file in, test file out); no tools, no runs, no repair
-- **agent**: TestPilot (planner, minimal context, sandboxed runs, self-repair, quality filters)
+- **agent**: TestPilot (one-shot draft, then planner, minimal context, sandboxed runs, self-repair,
+  quality filters, mutant round); `--no-draft` for the agent without the draft
 
 Measured: coverage, number of tests, pass rate, mutation score (`mutmut`, run inside the Docker
 sandbox on a few modules), LLM calls, cost in $ and ₹, and time. Each repo has a cost cap
