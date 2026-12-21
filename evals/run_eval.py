@@ -3,6 +3,7 @@
     python evals/run_eval.py --list                              # show the repos
     python evals/run_eval.py tinydb --provider gemini            # one repo: baseline + agent
     python evals/run_eval.py all --provider gemini               # every repo, one after another
+    python evals/run_eval.py all --provider mistral              # free: Mistral key, no card
     python evals/run_eval.py inflection --provider groq          # free: Groq API key, no card
     python evals/run_eval.py inflection --provider ollama        # free: model on your computer
     python evals/run_eval.py --table                             # results table from saved runs
@@ -48,6 +49,8 @@ DEFAULT_MAX_COST = 0.25  # US dollars per repo per method
 # Free providers cost $0, so the budget is in tokens. Baseline + agent for one repo then stays
 # under Groq's free 200,000 tokens a day (the one-shot baseline uses far less than this).
 FREE_TOKEN_BUDGET = 90_000
+# Providers with a big free allowance get about what the $0.25 cap bought on Gemini.
+TOKEN_BUDGETS = {"groq": FREE_TOKEN_BUDGET, "mistral": 400_000, "ollama": 400_000}
 
 
 def load_repos() -> list[dict]:
@@ -294,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"US dollars per repo per method (default {DEFAULT_MAX_COST})")
     p.add_argument("--max-tokens", type=int, default=None,
                    help="tokens (in + out) per repo per method; defaults to "
-                        f"{FREE_TOKEN_BUDGET:,} for free providers ({', '.join(FREE_PROVIDERS)}), "
+                        f"{FREE_TOKEN_BUDGET:,} for groq and 400,000 for mistral and ollama, "
                         "where cost is always $0")
     p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
     p.add_argument("--no-draft", action="store_true",
@@ -339,7 +342,7 @@ def main(argv: list[str] | None = None) -> int:
     provider = make_provider(args.provider, args.model)
     max_tokens = args.max_tokens
     if max_tokens is None and args.provider in FREE_PROVIDERS:
-        max_tokens = FREE_TOKEN_BUDGET
+        max_tokens = TOKEN_BUDGETS.get(args.provider, FREE_TOKEN_BUDGET)
     methods = ["baseline", "agent"] if args.method == "both" else [args.method]
 
     for name in names:

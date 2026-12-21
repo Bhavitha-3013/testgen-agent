@@ -136,7 +136,7 @@ Generated tests are untrusted code, so they run in a throwaway Docker container:
 `--sandbox auto` (the default) falls back to running pytest locally and prints a warning.
 
 The loop talks to models through a small provider interface (`harness/providers/base.py`),
-so the same loop runs on Claude, OpenAI, Gemini, Groq or Ollama. A `scripted` provider replays a
+so the same loop runs on Claude, OpenAI, Gemini, Groq, Mistral or Ollama. A `scripted` provider replays a
 fixed list of tool calls, for working on the loop with no API key and no cost.
 
 ### Free providers
@@ -144,6 +144,7 @@ fixed list of tool calls, for working on the loop with no API key and no cost.
 | `--provider` | What you need | Limits |
 |---|---|---|
 | `groq` | free key from https://console.groq.com/keys (no card), `GROQ_API_KEY=` in `.env` | `openai/gpt-oss-120b`: 30 requests/min, 8,000 tokens/min, 200,000 tokens/day |
+| `mistral` | free key from https://console.mistral.ai/api-keys (no card; phone check), `MISTRAL_API_KEY=` in `.env` | free mode: about 60 requests/min, 500,000 tokens/min, 1 billion tokens/month (reported; your console shows yours). Free-mode data may be used for training unless you opt out |
 | `ollama` | [Ollama](https://ollama.com/download) installed and `ollama pull qwen3:8b` | none, but slower; needs ~6 GB free RAM (`qwen3:4b` for less) |
 
 Groq also refuses any single request over 8,000 tokens (HTTP 413), on every free model. So for
@@ -151,8 +152,8 @@ Groq the harness sends 2 functions per conversation, shorter code context, parti
 (`read_file` takes `start_line`/`end_line`), and trims the history before each call.
 
 Free calls cost $0, so `--max-cost` can't stop a run; use `--max-tokens` instead. The eval uses
-90,000 tokens per repo per method for free providers, so baseline + agent for one repo fits
-in Groq's daily allowance. Groq calls are paced to stay under its per-minute limits; if the daily
+90,000 tokens per repo per method on Groq, so baseline + agent for one repo fits in Groq's daily
+allowance, and 400,000 on Mistral and Ollama (about what the $0.25 cap bought on Gemini). Groq calls are paced to stay under its per-minute limits; if the daily
 limit runs out, the run stops with a message saying to continue tomorrow.
 
 ## Quick start

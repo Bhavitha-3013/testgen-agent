@@ -55,6 +55,11 @@ def bad_tool_call_feedback(exc: Exception) -> str:
             "(list_files: directory; read_file: path, start_line, end_line; "
             "write_test_file: path, content; run_tests: path).")
 
+# Mistral: free "Experiment" mode, no card (phone check). Limits are shown in your console;
+# reported free limits (2026) are about 60 requests/min, 500,000 tokens/min, 1 billion tokens/month.
+MISTRAL_BASE_URL = "https://api.mistral.ai/v1"
+DEFAULT_MISTRAL_MODEL = "mistral-small-latest"
+
 # Ollama: runs models on your own computer, free and with no limits (but slower).
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_OLLAMA_MODEL = "qwen3:8b"
@@ -101,6 +106,14 @@ class OpenAICompatibleProvider(LLMProvider):
         provider.batch_size = 2
         provider.max_read_chars = 6000
         provider.max_context_chars = 6000
+        return provider
+
+    @classmethod
+    def mistral(cls, model: str | None = None) -> "OpenAICompatibleProvider":
+        provider = cls(model or os.getenv("MISTRAL_MODEL") or DEFAULT_MISTRAL_MODEL,
+                       api_key=os.getenv("MISTRAL_API_KEY"), base_url=MISTRAL_BASE_URL,
+                       name="mistral")
+        provider.min_interval = 1.5  # stays under the free mode's request rate
         return provider
 
     @classmethod
@@ -234,7 +247,7 @@ class OpenAICompatibleProvider(LLMProvider):
             message += f"\nModel '{self.model}' was not found for your key."
             try:
                 ids = sorted(m.id.removeprefix("models/") for m in self.client.models.list())
-                chat = [i for i in ids if any(w in i for w in ("flash", "gpt", "pro", "mini", "qwen", "llama"))]
+                chat = [i for i in ids if any(w in i for w in ("flash", "gpt", "pro", "mini", "qwen", "llama", "mistral"))]
                 message += "\nModels your key can use: " + ", ".join(chat or ids)
             except Exception:  # listing is only a hint
                 pass

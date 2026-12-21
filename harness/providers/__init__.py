@@ -24,9 +24,9 @@ def show_retries() -> None:
         logger.setLevel(logging.INFO)
         logger.propagate = False
 
-PROVIDERS = ("anthropic", "openai", "gemini", "groq", "ollama", "scripted")
+PROVIDERS = ("anthropic", "openai", "gemini", "groq", "mistral", "ollama", "scripted")
 # providers that cost nothing (so budgets are counted in tokens, not dollars)
-FREE_PROVIDERS = ("groq", "ollama")
+FREE_PROVIDERS = ("groq", "mistral", "ollama")
 
 
 def make_provider(name: str, model: str | None = None) -> LLMProvider:
@@ -37,7 +37,7 @@ def make_provider(name: str, model: str | None = None) -> LLMProvider:
     if name == "openai":
         from harness.providers.openai_provider import OpenAICompatibleProvider
         return OpenAICompatibleProvider.openai(model)
-    if name in ("gemini", "groq", "ollama"):
+    if name in ("gemini", "groq", "mistral", "ollama"):
         from harness.providers.openai_provider import OpenAICompatibleProvider
         return getattr(OpenAICompatibleProvider, name)(model)
     if name == "scripted":
