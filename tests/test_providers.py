@@ -196,7 +196,7 @@ def test_groq_and_ollama_use_openai_compatible_endpoints(monkeypatch):
     ollama = make_provider("ollama", "qwen3:4b")
     assert ollama.name == "ollama" and ollama.model == "qwen3:4b"
     assert str(ollama.client.base_url).startswith("http://localhost:11434/v1")
-    assert {"groq", "ollama"} <= set(FREE_PROVIDERS)
+    assert set(FREE_PROVIDERS) == {"groq", "ollama"}
 
 
 def test_retry_after_parsing():
@@ -331,15 +331,3 @@ def test_other_bad_requests_are_not_retried(repo):
     with pytest.raises(BadRequest):
         provider.next_turn()
     assert len(calls) == 1
-
-
-def test_mistral_uses_its_openai_compatible_endpoint(monkeypatch):
-    monkeypatch.setenv("MISTRAL_API_KEY", "mk_test")
-    monkeypatch.delenv("MISTRAL_MODEL", raising=False)
-    from harness.providers import FREE_PROVIDERS, make_provider
-    provider = make_provider("mistral")
-    assert provider.name == "mistral" and provider.model == "mistral-small-latest"
-    assert str(provider.client.base_url).startswith("https://api.mistral.ai/v1")
-    assert provider.client.api_key == "mk_test" and provider.min_interval >= 1
-    assert provider.max_context_chars is None and not provider.extra_args  # no Groq-size limits
-    assert "mistral" in FREE_PROVIDERS

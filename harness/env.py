@@ -16,7 +16,6 @@ KEY_VARS = {
     "openai": ("OPENAI_API_KEY", "https://platform.openai.com/api-keys"),
     "gemini": ("GEMINI_API_KEY", "https://aistudio.google.com/apikey"),
     "groq": ("GROQ_API_KEY", "https://console.groq.com/keys"),
-    "mistral": ("MISTRAL_API_KEY", "https://console.mistral.ai/api-keys"),
 }
 
 
