@@ -60,3 +60,32 @@ def test_draft_keeps_passing_tests_and_skips_failed_calls(tmp_path):
     assert "string_utils.py" in result.errors[0]               # too big: left to the planner
     text = (repo / "tests" / "test_calculator_draft.py").read_text()
     assert "test_wrong" not in text and "test_add" in text
+
+
+def test_small_request_providers_draft_a_few_functions_per_call(tmp_path):
+    from harness.draft import function_groups
+    source = "\n".join(f"def f{i}():\n    return {i}\n" for i in range(7)) + "\ndef _private():\n    pass\n"
+    assert function_groups(source, 5) == [["f0", "f1", "f2", "f3", "f4"], ["f5", "f6"]]
+
+    import shutil
+    repo = tmp_path / "repo"
+    shutil.copytree(PRACTICE, repo, ignore=shutil.ignore_patterns("tests", "__pycache__"))
+
+    class Small(OneShot):
+        max_context_chars = 6000
+        prompts = []
+
+        def start(self, system, user, tools):
+            super().start(system, user, tools)
+            self.prompts.append(user)
+
+    toolbox = Toolbox(repo, runner=LocalRunner())
+    import harness.draft as draft
+    old, draft.FUNCTIONS_PER_PART = draft.FUNCTIONS_PER_PART, 2
+    try:
+        result = draft_tests(Small(), toolbox, Tracker(verbose=False), ["calculator.py"],
+                             log=lambda *a: None)
+    finally:
+        draft.FUNCTIONS_PER_PART = old
+    assert len(Small.prompts) > 1 and all("Only write tests for:" in p for p in Small.prompts)
+    assert result.files[:2] == ["tests/test_calculator_draft.py", "tests/test_calculator_draft2.py"]

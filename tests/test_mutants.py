@@ -82,3 +82,26 @@ def test_mutant_round_raises_the_score(repo):
     assert round_.modules["calculator.py"]["shown"] > 0
     after = box.runner.mutation_test(repo, ["calculator.py"])["score"]
     assert after > before
+
+
+def test_mutant_file_with_another_name_still_counts(repo, monkeypatch):
+    import harness.mutants as mutants
+
+    class OwnName(MutantKiller):
+        def next_turn(self):
+            self.step += 1
+            if self.step == 1:
+                code = "from calculator import divide\n\ndef test_one():\n    assert divide(5, 1) == 5\n"
+                return LLMTurn("", [ToolCall("c1", "write_test_file",
+                                             {"path": "tests/test_my_mutants.py", "content": code})],
+                               stop_reason="tool_use")
+            return LLMTurn("done", stop_reason="end_turn")
+
+    survivor = {"name": "calculator.x_divide__mutmut_1", "diff": LOGIC, "status": "survived"}
+    monkeypatch.setattr(mutants, "mutation_on_passing_tests",
+                        lambda *a, **k: {"score": 50.0, "survivors": [survivor]})
+    box = Toolbox(repo)
+    round_ = kill_mutants(OwnName(), box, Tracker(verbose=False), ["calculator.py"],
+                          log=lambda *_: None)
+    assert round_.protected_files == ["tests/test_my_mutants.py"]
+    assert round_.modules["calculator.py"]["file_written"] is True

@@ -106,6 +106,7 @@ def kill_mutants(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modu
         tracker.module = module
         toolbox.focus = {module}
         toolbox.default_test_file = test_file
+        before = set(toolbox.files_written)
         res = run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,
                                                         import_path=import_path(module), diffs=diffs),
                         steps, tracker)
@@ -113,9 +114,11 @@ def kill_mutants(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modu
         info["status"] = res.status
         if res.error:
             info["error"] = res.error[:500]
-        written = (toolbox.repo_root / test_file).exists()
-        if written:
-            result.protected_files.append(test_file)
+        # the model may pick its own file name: every file written in this round counts
+        new_files = [f for f in toolbox.files_written
+                     if f not in before and (toolbox.repo_root / f).exists()]
+        written = bool(new_files)
+        result.protected_files += new_files
         info["file_written"] = written
         log(f"  mutant round {module}: {res.status}"
             + ("" if written else " (no test file written)") + (f"; {res.error[:200]}" if res.error else ""))

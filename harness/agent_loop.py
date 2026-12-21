@@ -16,6 +16,7 @@ from harness.tools import Toolbox
 from harness.tracker import Tracker
 
 DEFAULT_MAX_STEPS = 15
+WRITE_REMINDER_STEPS = 3  # remind the model to write its test file when this few steps are left
 
 SYSTEM_PROMPT = """\
 You are TestPilot, an agent that writes pytest unit tests for Python code.
@@ -105,6 +106,7 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
                            None if last is None else last.ok, error,
                            None if last is None else last.summary())
 
+    files_at_start = len(toolbox.files_written)
     for step in range(1, max_steps + 1):
         if tracker.over_budget:
             res = result("budget", step - 1, error=f"stopped: reached the budget ({tracker.budget_text()})")
@@ -132,6 +134,11 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
             tool_result = toolbox.execute(call.id, call.name, call.arguments)
             tracker.tool_ran(record, call, tool_result, time.monotonic() - t_tool)
             results.append(tool_result)
+        left = max_steps - step
+        if results and left <= WRITE_REMINDER_STEPS and len(toolbox.files_written) == files_at_start:
+            # small models can spend every step reading; a test file is the point of the run
+            results[-1].content += (f"\n\nREMINDER: only {left} step(s) left and no test file "
+                                    "has been written yet. Call write_test_file now.")
         provider.add_tool_results(results)
 
     res = result("max_steps", max_steps, error=f"stopped after {max_steps} steps")

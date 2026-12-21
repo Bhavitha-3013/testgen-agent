@@ -25,6 +25,22 @@ from harness.tools import Toolbox
 from harness.tracker import Tracker
 
 
+# The draft is part of TestPilot, so it may ask for more than the plain baseline prompt does.
+DRAFT_EXTRA = """
+Write several tests per function: one for each branch and boundary, each asserting the exact
+expected value (or the exception type and message).{only}
+"""
+FUNCTIONS_PER_PART = 5  # for providers with small requests: draft a few functions per call
+
+
+def function_groups(source: str, size: int) -> list[list[str]]:
+    """Top-level functions and classes, in groups of `size` (one group = one draft call)."""
+    names = [n.name for n in ast.parse(source).body
+             if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
+             and not n.name.startswith("_")]
+    return [names[i:i + size] for i in range(0, len(names), size)] or [[]]
+
+
 @dataclass
 class DraftResult:
     files: list[str] = field(default_factory=list)
@@ -52,9 +68,10 @@ def salvage(code: str) -> str:
     return code
 
 
-def draft_file_for(module: str, toolbox: Toolbox) -> str:
+def draft_file_for(module: str, toolbox: Toolbox, part: int = 1) -> str:
     stem = re.sub(r"[^a-zA-Z0-9]+", "_", module.removesuffix(".py")).strip("_").removeprefix("src_")
-    name, n = f"tests/test_{stem}_draft.py", 1
+    suffix = "" if part == 1 else str(part)
+    name, n = f"tests/test_{stem}_draft{suffix}.py", part
     while name in toolbox.existing_tests:
         n += 1
         name = f"tests/test_{stem}_draft{n}.py"
@@ -66,32 +83,19 @@ def draft_tests(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modul
     result = DraftResult()
     root = toolbox.repo_root
     for module in modules:
-        if tracker.over_budget:
-            log("Stopping drafts: reached the budget.")
-            break
-        tracker.module = module
         source = (root / module).read_text(encoding="utf-8")
-        provider.start(SYSTEM, PROMPT.format(module=module, import_path=import_path(module),
-                                             source=source), [])
-        t0 = tracker.step_started(1, 1)
-        try:
-            turn = provider.next_turn()
-        except Exception as exc:  # e.g. the module is too big for a free tier: the planner covers it
-            message = provider.describe_error(exc)
-            log(f"  draft {module}: skipped ({message.splitlines()[0][:200]})")
-            result.errors.append(f"draft {module}: {message[:300]}")
-            continue
-        tracker.model_replied(1, turn, t0)
-        path = draft_file_for(module, toolbox)
-        res = toolbox.execute("draft", "write_test_file",
-                              {"path": path, "content": salvage(extract_code(turn.text))})
-        if res.is_error:
-            log(f"  draft {module}: not usable ({res.content.splitlines()[0][:200]})")
-            continue
-        count = re.search(r"\((\d+) tests\)", res.content)
-        result.tests_written += int(count.group(1)) if count else 0
-        result.files.append(path)
-        log(f"  draft {module} -> {res.content.splitlines()[0]}")
+        # Small-request providers (Groq's free tier) can't fit a whole module's tests in one
+        # reply, so each call drafts tests for a few functions only.
+        groups = function_groups(source, FUNCTIONS_PER_PART) if provider.max_context_chars else [[]]
+        for part, names in enumerate(groups, 1):
+            if tracker.over_budget:
+                log("Stopping drafts: reached the budget.")
+                break
+            only = (f"\nOnly write tests for: {', '.join(names)} (other parts are tested elsewhere)."
+                    if len(groups) > 1 else "")
+            _draft_one(provider, toolbox, tracker, result, module, source, part,
+                       PROMPT.format(module=module, import_path=import_path(module), source=source)
+                       + DRAFT_EXTRA.format(only=only), log)
 
     if result.files:
         curation = curate(toolbox)  # deletes failing draft tests; files that don't import go too
@@ -99,6 +103,31 @@ def draft_tests(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modul
         log(f"Draft: {result.tests_kept} of {result.tests_written} tests pass and are kept "
             f"({curation.summary()})")
     return result
+
+
+def _draft_one(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, result: DraftResult,
+               module: str, source: str, part: int, prompt: str, log) -> None:
+    tracker.module = module
+    provider.start(SYSTEM, prompt, [])
+    t0 = tracker.step_started(1, 1)
+    try:
+        turn = provider.next_turn()
+    except Exception as exc:  # e.g. the module is too big for a free tier: the planner covers it
+        message = provider.describe_error(exc)
+        log(f"  draft {module}: skipped ({message.splitlines()[0][:200]})")
+        result.errors.append(f"draft {module}: {message[:300]}")
+        return
+    tracker.model_replied(1, turn, t0)
+    path = draft_file_for(module, toolbox, part)
+    res = toolbox.execute("draft", "write_test_file",
+                          {"path": path, "content": salvage(extract_code(turn.text))})
+    if res.is_error:
+        log(f"  draft {module}: not usable ({res.content.splitlines()[0][:200]})")
+        return
+    count = re.search(r"\((\d+) tests\)", res.content)
+    result.tests_written += int(count.group(1)) if count else 0
+    result.files.append(path)
+    log(f"  draft {module} -> {res.content.splitlines()[0]}")
 
 
 def modules_to_draft(toolbox: Toolbox, modules: list[str]) -> list[str]:
