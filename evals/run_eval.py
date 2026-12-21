@@ -48,6 +48,9 @@ DEFAULT_MAX_COST = 0.25  # US dollars per repo per method
 # Free providers cost $0, so the budget is in tokens. Baseline + agent for one repo then stays
 # under Groq's free 200,000 tokens a day (the one-shot baseline uses far less than this).
 FREE_TOKEN_BUDGET = 90_000
+# Ollama has no daily limit, only time: give the agent room (about what $0.25 bought on Gemini
+# was 600k; a laptop reads ~300k tokens in about an hour).
+TOKEN_BUDGETS = {"groq": FREE_TOKEN_BUDGET, "ollama": 300_000}
 
 
 def load_repos() -> list[dict]:
@@ -322,7 +325,7 @@ def main(argv: list[str] | None = None) -> int:
                    help=f"US dollars per repo per method (default {DEFAULT_MAX_COST})")
     p.add_argument("--max-tokens", type=int, default=None,
                    help="tokens (in + out) per repo per method; defaults to "
-                        f"{FREE_TOKEN_BUDGET:,} for free providers ({', '.join(FREE_PROVIDERS)}), "
+                        f"{FREE_TOKEN_BUDGET:,} for groq and 300,000 for ollama, "
                         "where cost is always $0")
     p.add_argument("--no-mutation", action="store_true", help="skip mutation testing (faster)")
     p.add_argument("--no-draft", action="store_true",
@@ -367,7 +370,7 @@ def main(argv: list[str] | None = None) -> int:
     provider = make_provider(args.provider, args.model)
     max_tokens = args.max_tokens
     if max_tokens is None and args.provider in FREE_PROVIDERS:
-        max_tokens = FREE_TOKEN_BUDGET
+        max_tokens = TOKEN_BUDGETS.get(args.provider, FREE_TOKEN_BUDGET)
     methods = ["baseline", "agent"] if args.method == "both" else [args.method]
 
     for name in names:
@@ -379,6 +382,10 @@ def main(argv: list[str] | None = None) -> int:
             code = account_problem(result["problems"]) if not result["llm_calls"] else None
             if code:
                 print(f"\nStopping: {ACCOUNT_PROBLEMS[code]}", file=sys.stderr)
+                return 2
+            fatal = next((e for e in result["problems"] if e.startswith("crashed: ContextTooSmall")), None)
+            if fatal:
+                print("\nStopping: " + fatal.split(": ", 2)[-1], file=sys.stderr)
                 return 2
 
     table = results_table()

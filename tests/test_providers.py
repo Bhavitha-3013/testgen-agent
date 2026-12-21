@@ -331,3 +331,34 @@ def test_other_bad_requests_are_not_retried(repo):
     with pytest.raises(BadRequest):
         provider.next_turn()
     assert len(calls) == 1
+
+
+def test_ollama_is_set_up_for_a_laptop(monkeypatch):
+    monkeypatch.delenv("OLLAMA_MODEL", raising=False)
+    from harness.providers.openai_provider import OpenAICompatibleProvider as O
+    provider = O.ollama()
+    assert provider.client.timeout == 1800 and provider.client.max_retries == 1
+    assert provider.backoff_retries == 1 and provider.max_request_tokens == 12000
+    assert provider.batch_size == 2 and provider.max_context_chars == 6000
+    provider.start("system", "task", [])
+    assert provider.messages[0]["content"].endswith("/no_think")       # qwen3: no long thinking
+    assert O.ollama("llama3.1:8b").system_suffix == ""
+
+
+def test_ollama_context_too_small_stops_with_a_fix(monkeypatch):
+    from harness.providers.base import FatalProviderError
+    from harness.providers.openai_provider import OpenAICompatibleProvider as O
+    msg = NS(content="ok", tool_calls=None, model_dump=lambda exclude_none: {"role": "assistant", "content": "ok"})
+
+    def reply(prompt_tokens):
+        return NS(choices=[NS(message=msg, finish_reason="stop")],
+                  usage=NS(prompt_tokens=prompt_tokens, completion_tokens=5, total_tokens=prompt_tokens + 5))
+
+    provider = O.ollama()
+    provider.start("system", "x" * 40_000, [])       # about 12,500 tokens
+    provider.client = NS(chat=NS(completions=NS(create=lambda **kw: reply(4096))))
+    with pytest.raises(FatalProviderError, match="Context length"):
+        provider.next_turn()
+    provider.start("system", "x" * 40_000, [])
+    provider.client = NS(chat=NS(completions=NS(create=lambda **kw: reply(11_000))))
+    assert provider.next_turn().text == "ok"         # the whole prompt was read

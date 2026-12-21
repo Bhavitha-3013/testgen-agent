@@ -61,3 +61,15 @@ def test_model_is_reminded_to_write_before_steps_run_out(repo):
     contents = [batch[0].content for batch in provider.received]
     assert not any("REMINDER" in c for c in contents[:2])
     assert all("REMINDER" in c for c in contents[3:5])
+
+
+def test_fatal_provider_errors_stop_everything(repo):
+    import pytest
+    from harness.providers.base import FatalProviderError
+
+    class Fatal(ScriptedProvider):
+        def next_turn(self):
+            raise FatalProviderError("context too small")
+
+    with pytest.raises(FatalProviderError):
+        run_agent(Fatal([]), Toolbox(repo), "task")

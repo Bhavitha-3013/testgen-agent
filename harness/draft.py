@@ -20,7 +20,7 @@ from dataclasses import dataclass, field
 from harness.baseline import PROMPT, SYSTEM, extract_code
 from harness.context import import_path
 from harness.curator import curate
-from harness.providers.base import LLMProvider
+from harness.providers.base import FatalProviderError, LLMProvider
 from harness.tools import Toolbox
 from harness.tracker import Tracker
 
@@ -112,6 +112,8 @@ def _draft_one(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, result
     t0 = tracker.step_started(1, 1)
     try:
         turn = provider.next_turn()
+    except FatalProviderError:
+        raise
     except Exception as exc:  # e.g. the module is too big for a free tier: the planner covers it
         message = provider.describe_error(exc)
         log(f"  draft {module}: skipped ({message.splitlines()[0][:200]})")

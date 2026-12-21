@@ -22,6 +22,7 @@ from harness.planner import (DEFAULT_BATCH_SIZE, DEFAULT_STEPS_PER_BATCH, run_pl
                              select_modules, source_files)
 from harness.pricing import fmt_money
 from harness.providers import FREE_PROVIDERS, PROVIDERS, make_provider
+from harness.providers.base import FatalProviderError
 from harness.sandbox import DEFAULT_TIMEOUT, DockerRunner, SandboxError, make_runner
 from harness.tools import Toolbox
 from harness.tracker import Tracker
@@ -105,7 +106,7 @@ def main(argv: list[str] | None = None) -> int:
                              warn=lambda msg: print(msg, file=sys.stderr))
         if isinstance(runner, DockerRunner):
             runner.ensure_image()
-    except SandboxError as exc:
+    except (SandboxError, FatalProviderError) as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 2
 

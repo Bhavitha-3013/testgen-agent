@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from harness.context import import_path
-from harness.providers.base import LLMProvider
+from harness.providers.base import FatalProviderError, LLMProvider
 from harness.tracker import Tracker
 
 SYSTEM = "You are an expert Python developer who writes pytest unit tests."
@@ -57,6 +57,8 @@ def run_baseline(provider: LLMProvider, repo_root: Path, modules: list[str],
         t0 = tracker.step_started(1, 1)
         try:
             turn = provider.next_turn()
+        except FatalProviderError:
+            raise
         except Exception as exc:  # one failed call shouldn't stop the whole baseline
             message = provider.describe_error(exc)
             log(f"  {module}: {message}")

@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import os
 
-from harness.providers.base import LLMProvider, LLMTurn, ToolCall
+from harness.providers.base import FatalProviderError, LLMProvider, LLMTurn, ToolCall
 from harness.tools import ToolResult, ToolSpec
 
 KEEP_CHARS = 300  # how much of an older tool result stays in the history
@@ -58,18 +58,31 @@ def bad_tool_call_feedback(exc: Exception) -> str:
 # Ollama: runs models on your own computer, free and with no limits (but slower).
 OLLAMA_BASE_URL = "http://localhost:11434/v1"
 DEFAULT_OLLAMA_MODEL = "qwen3:8b"
+# Ollama cuts prompts longer than its context length WITHOUT an error (default 4,096 tokens on
+# most laptops). The prompts are kept under OLLAMA_MAX_REQUEST_TOKENS, so set Ollama's context
+# length to 16k (Ollama app > Settings > Context length) or more.
+OLLAMA_MAX_REQUEST_TOKENS = 12000
+OLLAMA_TIMEOUT = 1800  # seconds: a laptop CPU can take many minutes for one long reply
+
+
+class ContextTooSmall(FatalProviderError):
+    """Ollama cut the prompt because its context length is set too small."""
 
 
 class OpenAICompatibleProvider(LLMProvider):
     max_request_tokens: int = 0   # 0 = no size limit per request
     extra_args: dict = {}         # extra request fields, e.g. max_completion_tokens (replace, don't mutate)
 
+    system_suffix: str = ""       # added to the system prompt (e.g. qwen3's "/no_think")
+
     def __init__(self, model: str, api_key: str | None = None,
-                 base_url: str | None = None, name: str = "openai") -> None:
+                 base_url: str | None = None, name: str = "openai",
+                 timeout: float | None = None, max_retries: int = 6) -> None:
         from openai import OpenAI  # imported lazily so it stays optional
 
         # extra retries: free tiers rate-limit (HTTP 429); the SDK waits and retries for us
-        self.client = OpenAI(api_key=api_key, base_url=base_url, max_retries=6)
+        extra = {"timeout": timeout} if timeout else {}
+        self.client = OpenAI(api_key=api_key, base_url=base_url, max_retries=max_retries, **extra)
         self.model = model
         self.name = name
         self.tools: list[dict] = []
@@ -106,8 +119,18 @@ class OpenAICompatibleProvider(LLMProvider):
     @classmethod
     def ollama(cls, model: str | None = None) -> "OpenAICompatibleProvider":
         # Ollama ignores the key, but the OpenAI SDK refuses to start without one.
-        return cls(model or os.getenv("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL, api_key="ollama",
-                   base_url=os.getenv("OLLAMA_BASE_URL") or OLLAMA_BASE_URL, name="ollama")
+        provider = cls(model or os.getenv("OLLAMA_MODEL") or DEFAULT_OLLAMA_MODEL, api_key="ollama",
+                       base_url=os.getenv("OLLAMA_BASE_URL") or OLLAMA_BASE_URL, name="ollama",
+                       timeout=OLLAMA_TIMEOUT, max_retries=1)
+        provider.backoff_retries = 1  # a timeout on a laptop won't pass by waiting
+        # Short prompts: they must fit Ollama's context, and a laptop reads them slowly.
+        provider.max_request_tokens = OLLAMA_MAX_REQUEST_TOKENS
+        provider.batch_size = 2
+        provider.max_read_chars = 6000
+        provider.max_context_chars = 6000
+        if provider.model.startswith("qwen3"):
+            provider.system_suffix = "\n/no_think"  # qwen3's switch for no long hidden reasoning
+        return provider
 
     def start(self, system: str, user: str, tools: list[ToolSpec]) -> None:
         self.tools = [
@@ -116,7 +139,7 @@ class OpenAICompatibleProvider(LLMProvider):
                           "parameters": t.parameters}}
             for t in tools
         ]
-        self.messages = [{"role": "system", "content": system},
+        self.messages = [{"role": "system", "content": system + self.system_suffix},
                          {"role": "user", "content": user}]
 
     def compact_history(self) -> None:
@@ -214,6 +237,7 @@ class OpenAICompatibleProvider(LLMProvider):
             calls.append(ToolCall(tc.id, tc.function.name, args))
         usage = response.usage
         self.record_tokens(getattr(usage, "total_tokens", 0) or 0)
+        self.check_context(getattr(usage, "prompt_tokens", 0) or 0)
         return LLMTurn(
             text=msg.content or "",
             tool_calls=calls,
@@ -222,8 +246,23 @@ class OpenAICompatibleProvider(LLMProvider):
             stop_reason=choice.finish_reason or "",
         )
 
+    def check_context(self, prompt_tokens: int) -> None:
+        """Ollama silently drops the start of a prompt that doesn't fit its context length:
+        the model then never sees its instructions. Stop with a clear fix instead."""
+        if self.name != "ollama" or prompt_tokens < 1000:
+            return
+        sent = len(json.dumps(self.messages[:-1]) + json.dumps(self.tools)) / CHARS_PER_TOKEN
+        if sent > 2 * prompt_tokens:
+            raise ContextTooSmall(
+                f"Ollama read only {prompt_tokens:,} tokens of a prompt of about {int(sent):,}: "
+                "its context length is too small, so the model never saw the start of its "
+                "instructions.\nFix: Ollama app > Settings > Context length: 16k (or more), "
+                "then run the same command again.")
+
     def describe_error(self, exc: Exception) -> str:
         message = super().describe_error(exc)
+        if isinstance(exc, ContextTooSmall):
+            return str(exc)
         if self.name == "ollama" and type(exc).__name__ == "APIConnectionError":
             return (message + "\nOllama is not running. Open the Ollama app (or run `ollama serve`) "
                     f"and check `ollama pull {self.model}` has finished.")

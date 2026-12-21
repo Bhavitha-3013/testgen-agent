@@ -11,7 +11,7 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from harness.providers.base import LLMProvider
+from harness.providers.base import FatalProviderError, LLMProvider
 from harness.tools import Toolbox
 from harness.tracker import Tracker
 
@@ -115,6 +115,8 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
         t0 = tracker.step_started(step, max_steps)
         try:
             turn = provider.next_turn()
+        except FatalProviderError:
+            raise
         except Exception as exc:  # network / auth / rate-limit errors end the run cleanly
             res = result("error", step, error=provider.describe_error(exc))
             tracker.run_finished(res)

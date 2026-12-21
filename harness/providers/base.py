@@ -52,6 +52,10 @@ def is_retryable(exc: Exception) -> bool:
 MAX_DAILY_WAIT = 15 * 60
 
 
+class FatalProviderError(Exception):
+    """Every further call would fail the same way: stop the whole run, not just one batch."""
+
+
 class DailyLimitReached(Exception):
     """The free tier's daily allowance is used up; waiting a few minutes will not help."""
 
@@ -88,6 +92,7 @@ class LLMProvider(ABC):
     batch_size: int | None = None      # functions per conversation
     max_read_chars: int | None = None  # how much of a file one read_file returns
     max_context_chars: int | None = None  # size of the code context in each task prompt
+    backoff_retries: int = len(BACKOFF)  # long waits after errors (a slow local model needs fewer)
     _last_call: float = 0.0
     _token_log: list | None = None  # (time, tokens) for calls in the last minute
 
@@ -115,7 +120,8 @@ class LLMProvider(ABC):
     def call_api(self, fn, *args, sleep=time.sleep, **kwargs):
         """Call the API, pacing calls and waiting out temporary failures with long backoff."""
         interval = float(os.getenv("LLM_MIN_INTERVAL", self.min_interval))
-        for attempt in range(len(BACKOFF) + 1):
+        retries = min(self.backoff_retries, len(BACKOFF))
+        for attempt in range(retries + 1):
             self._wait_for_token_budget(sleep)
             wait = interval - (time.monotonic() - self._last_call)
             if wait > 0:
@@ -126,7 +132,7 @@ class LLMProvider(ABC):
             except Exception as exc:
                 daily = daily_limit_wait(exc)
                 if daily is not None:
-                    if daily > MAX_DAILY_WAIT or attempt == len(BACKOFF):
+                    if daily > MAX_DAILY_WAIT or attempt == retries:
                         raise DailyLimitReached(
                             f"The free daily limit for {self.name} model '{self.model}' is used up. "
                             "Results so far are kept; run the same command again tomorrow "
@@ -135,7 +141,7 @@ class LLMProvider(ABC):
                     print(f"  ... daily limit nearly used up: waiting {daily:.0f}s", flush=True)
                     sleep(daily + 1)
                     continue
-                if attempt == len(BACKOFF) or not is_retryable(exc):
+                if attempt == retries or not is_retryable(exc):
                     raise
                 print(f"  ... {type(exc).__name__}: waiting {BACKOFF[attempt]}s before trying again "
                       f"({attempt + 1}/{len(BACKOFF)})", flush=True)

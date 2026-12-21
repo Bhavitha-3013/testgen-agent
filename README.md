@@ -144,15 +144,15 @@ fixed list of tool calls, for working on the loop with no API key and no cost.
 | `--provider` | What you need | Limits |
 |---|---|---|
 | `groq` | free key from https://console.groq.com/keys (no card), `GROQ_API_KEY=` in `.env` | `openai/gpt-oss-120b`: 30 requests/min, 8,000 tokens/min, 200,000 tokens/day |
-| `ollama` | [Ollama](https://ollama.com/download) installed and `ollama pull qwen3:8b` | none, but slower; needs ~6 GB free RAM (`qwen3:4b` for less) |
+| `ollama` | [Ollama](https://ollama.com/download) installed, `ollama pull qwen3:8b` (or `qwen3:4b` with 8 GB RAM), and **Context length set to 16k** in Ollama's settings (the default 4k silently cuts prompts; the harness detects this and stops) | none, but slow on a laptop CPU: one repo can take a few hours |
 
 Groq also refuses any single request over 8,000 tokens (HTTP 413), on every free model. So for
 Groq the harness sends 2 functions per conversation, shorter code context, partial file reads
 (`read_file` takes `start_line`/`end_line`), and trims the history before each call.
 
 Free calls cost $0, so `--max-cost` can't stop a run; use `--max-tokens` instead. The eval uses
-90,000 tokens per repo per method for free providers, so baseline + agent for one repo fits
-in Groq's daily allowance. Groq calls are paced to stay under its per-minute limits; if the daily
+90,000 tokens per repo per method on Groq, so baseline + agent for one repo fits in Groq's
+daily allowance, and 300,000 on Ollama, which has no daily limit. Groq calls are paced to stay under its per-minute limits; if the daily
 limit runs out, the run stops with a message saying to continue tomorrow.
 
 ## Quick start
