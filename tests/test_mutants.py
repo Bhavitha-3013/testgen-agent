@@ -105,3 +105,33 @@ def test_mutant_file_with_another_name_still_counts(repo, monkeypatch):
                           log=lambda *_: None)
     assert round_.protected_files == ["tests/test_my_mutants.py"]
     assert round_.modules["calculator.py"]["file_written"] is True
+
+
+def test_mutant_round_prompt_carries_the_code(repo, monkeypatch):
+    import harness.mutants as mutants
+    from harness.mutants import mutant_function
+    assert mutant_function("pkg.mod.x_slugify__mutmut_3") == "slugify"
+    assert mutant_function("pkg.xǁTableǁinsert__mutmut_1") == "Table.insert"
+
+    seen = {}
+
+    class Reader(MutantKiller):
+        def next_turn(self):
+            self.step += 1
+            seen.setdefault("task", self.user)
+            if self.step == 1:
+                return LLMTurn("", [ToolCall("c1", "read_file", {"path": "calculator.py"})],
+                               stop_reason="tool_use")
+            return LLMTurn("done", stop_reason="end_turn")
+
+        def add_tool_results(self, results):
+            seen["read"] = results[0]
+
+    survivor = {"name": "calculator.x_divide__mutmut_1", "diff": LOGIC, "status": "survived"}
+    monkeypatch.setattr(mutants, "mutation_on_passing_tests",
+                        lambda *a, **k: {"score": 50.0, "survivors": [survivor]})
+    box = Toolbox(repo)
+    kill_mutants(Reader(), box, Tracker(verbose=False), ["calculator.py"], log=lambda *_: None)
+    assert "Function `divide`:" in seen["task"] and "def divide" in seen["task"]
+    assert seen["read"].is_error and "Read limit" in seen["read"].content   # write first
+    assert box.read_limit is None                                           # restored afterwards

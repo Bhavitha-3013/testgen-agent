@@ -83,6 +83,8 @@ class Toolbox:
     focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
     max_read_chars: int = MAX_READ_CHARS  # smaller for free tiers with tiny per-minute limits
     default_test_file: str | None = None  # the file the current task asks for (if path is left out)
+    read_limit: int | None = None  # reads allowed before the next write (None = no limit)
+    reads_since_write: int = 0
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -192,8 +194,17 @@ class Toolbox:
                               "reply was cut off). Call the tool again; if you were writing a file, "
                               "write fewer tests per file.", is_error=True)
         arguments = self.normalize_arguments(name, arguments)
+        if name in ("list_files", "read_file") and self.read_limit is not None:
+            if self.reads_since_write >= self.read_limit:
+                return ToolResult(call_id, name, "Read limit reached: the code you need is in your "
+                                  "task. Write the test file now with write_test_file; you can read "
+                                  "more after that.", is_error=True)
+            self.reads_since_write += 1
         try:
-            return ToolResult(call_id, name, impl(**arguments))
+            result = ToolResult(call_id, name, impl(**arguments))
+            if name == "write_test_file":
+                self.reads_since_write = 0
+            return result
         except ToolError as exc:
             return ToolResult(call_id, name, f"Error: {exc}", is_error=True)
         except TypeError as exc:  # wrong / missing arguments from the model

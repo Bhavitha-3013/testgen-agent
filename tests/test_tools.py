@@ -150,3 +150,17 @@ def test_tool_arguments_are_forgiving(tmp_path):
     assert r.is_error and "not valid JSON" in r.content
     r = tb.execute("5", "write_test_file", {"path": "tests/test_b.py"})
     assert r.is_error and "content" in r.content
+
+
+def test_read_limit_until_the_next_write(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = Toolbox(tmp_path)
+    tb.read_limit = 2
+    assert not tb.execute("1", "read_file", {"path": "a.py"}).is_error
+    assert not tb.execute("2", "list_files", {}).is_error
+    blocked = tb.execute("3", "read_file", {"path": "a.py"})
+    assert blocked.is_error and "write_test_file" in blocked.content
+    tb.execute("4", "write_test_file", {"path": "tests/test_a.py",
+                                        "content": "from a import x\n\ndef test_x():\n    assert x == 1\n"})
+    assert not tb.execute("5", "read_file", {"path": "a.py"}).is_error      # allowed again

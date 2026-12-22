@@ -107,6 +107,7 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
                            None if last is None else last.summary())
 
     files_at_start = len(toolbox.files_written)
+    toolbox.reads_since_write = 0
     for step in range(1, max_steps + 1):
         if tracker.over_budget:
             res = result("budget", step - 1, error=f"stopped: reached the budget ({tracker.budget_text()})")

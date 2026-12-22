@@ -21,6 +21,7 @@ from harness.workspace import ALWAYS_SKIP, NON_SOURCE_DIRS, NON_SOURCE_FILES, TE
 
 DEFAULT_BATCH_SIZE = 5        # functions per conversation
 DEFAULT_STEPS_PER_BATCH = 12
+READS_BEFORE_WRITE = 2  # the prompt has the code; models still tend to read file after file
 
 TASK = """\
 Write pytest unit tests for the functions below from `{module}`. They are not fully covered yet:
@@ -112,9 +113,11 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
             result.stopped_for_budget = True
             log(f"Stopping: reached the budget ({tracker.budget_text()}).")
             toolbox.focus = None
+            toolbox.read_limit = None
             return result
         tracker.module = module
         toolbox.focus = {module}
+        toolbox.read_limit = READS_BEFORE_WRITE
         test_file = _test_file_for(module, index, toolbox)
         toolbox.default_test_file = test_file
         names = ", ".join(t.qualname for t in batch)
@@ -123,4 +126,5 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
             root, batch, **({"max_chars": provider.max_context_chars} if provider.max_context_chars else {})))
         result.runs.append((module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
     toolbox.focus = None
+    toolbox.read_limit = None
     return result

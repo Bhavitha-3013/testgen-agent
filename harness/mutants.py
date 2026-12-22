@@ -35,9 +35,12 @@ with write_test_file, then run it with run_tests. For each change, think about w
 the real and the changed code behave differently, then assert the exact result for that input
 (exact return values, the exception type AND its message, boundary values like 0, 1, -1, empty).
 Don't test that the changed code is wrong; test that the real code is right.
-Import the code as `{import_path}`.
+Import the code as `{import_path}`. The code of the changed functions is below, so you
+don't need to read files: write the test file first.
 
 {diffs}
+
+{code}
 """
 
 
@@ -53,6 +56,35 @@ def _changed_outside_strings(diff: str) -> bool:
     minus = [strip(l) for l in diff.splitlines() if l.startswith("-") and not l.startswith("---")]
     plus = [strip(l) for l in diff.splitlines() if l.startswith("+") and not l.startswith("+++")]
     return minus != plus
+
+
+def mutant_function(name: str) -> str:
+    """mutmut 3 name -> qualname: 'pkg.mod.x_slugify__mutmut_3' -> 'slugify',
+    'pkg.xǁTableǁinsert__mutmut_1' -> 'Table.insert'."""
+    last = name.split("__mutmut_")[0].rsplit(".", 1)[-1]
+    if last.startswith("xǁ"):
+        return ".".join(p for p in last[2:].split("ǁ") if p)
+    return last[2:] if last.startswith("x_") else last
+
+
+def functions_code(repo_root, module: str, names: list[str], max_chars: int) -> str:
+    """Source of the mutated functions, with line numbers, so the model needn't read files."""
+    import ast
+
+    from harness.context import _functions, _segment, _start
+    source = (repo_root / module).read_text(encoding="utf-8")
+    lines = source.splitlines()
+    nodes = {q: n for q, n, _ in _functions(ast.parse(source))}
+    parts: list[str] = []
+    for name in dict.fromkeys(names):
+        node = nodes.get(name)
+        if node is None:
+            continue
+        part = f"Function `{name}`:\n{_segment(lines, _start(node), node.end_lineno)}"
+        if sum(len(p) for p in parts) + len(part) > max_chars:
+            break
+        parts.append(part)
+    return "\n\n".join(parts)
 
 
 def pick_mutants(survivors: list[dict], limit: int = SHOW_PER_MODULE) -> list[dict]:
@@ -103,13 +135,21 @@ def kill_mutants(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modu
             diffs = "\n\n".join(f"Change {i}:\n```diff\n{m['diff']}\n```"
                                   for i, m in enumerate(chosen, 1))
             result.modules[module]["shown"] = len(chosen)
+        code = functions_code(toolbox.repo_root, module,
+                              [mutant_function(m["name"]) for m in chosen],
+                              provider.max_context_chars or 12_000)
         tracker.module = module
         toolbox.focus = {module}
         toolbox.default_test_file = test_file
+        toolbox.read_limit = 0  # everything is in the prompt: write first, read later if needed
         before = set(toolbox.files_written)
-        res = run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,
-                                                        import_path=import_path(module), diffs=diffs),
-                        steps, tracker)
+        try:
+            res = run_agent(provider, toolbox, TASK.format(module=module, test_file=test_file,
+                                                            import_path=import_path(module),
+                                                            diffs=diffs, code=code),
+                            steps, tracker)
+        finally:
+            toolbox.read_limit = None
         info = result.modules[module]
         info["status"] = res.status
         if res.error:
