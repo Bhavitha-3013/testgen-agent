@@ -81,9 +81,11 @@ that no test notices are shown to the agent as diffs. It writes a `tests/test_<m
 with tests that pass on the real code and fail on the changed code. The prompts also ask for exact
 expected values, boundary cases (`x > 10` -> test 10 and 11) and `pytest.raises(..., match=...)`.
 
-Caveat: mutmut's mutants are deterministic, so the eval's mutation score includes some mutants the
-agent was shown. Coverage and pass rate aren't affected; read the mutation gain with that in mind.
-Turn it off with `--no-kill-mutants` (eval) to compare.
+In the eval, the modules the mutation score is measured on are **held out**: the mutant round only
+works on the other modules, so it can't raise the reported score directly (showing the agent the
+exact mutants it is graded on would inflate it). On a repo whose only module is scored
+(inflection) the round has nothing to do. Score gains in the eval come from the draft,
+gap-filling and clean-up. Turn the round off with `--no-kill-mutants`.
 
 ### Evaluation (`evals/run_eval.py`)
 

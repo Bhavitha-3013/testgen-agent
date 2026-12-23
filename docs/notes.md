@@ -144,6 +144,11 @@ Problems I hit and what I learned. These become interview answers.
   gap-filling and clean-up, not from seeing the scored mutants.
 - The eval now makes that a rule: the mutant round never runs on the scored modules (they are a
   held-out set). Showing the agent the exact mutants it is graded on would inflate the score.
+- Before the rule, inflection's round did run on its scored file (`inflection/__init__.py`, 8
+  mutants shown) but kept no tests, so its 58% wasn't helped by it. From now on that round is
+  skipped, because inflection's only module is scored.
+- So the mutant round can't explain any score gain in this eval; it is a feature for real use
+  (`--kill-mutants`), not a reason the numbers went up.
 
 ## Later: project website / demo page checklist
 
