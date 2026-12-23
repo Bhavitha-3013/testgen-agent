@@ -143,3 +143,15 @@ def test_a_run_with_no_working_call_keeps_the_earlier_result(eval_env):
     assert saved["status"] == "ok" and saved["llm_calls"] > 0
     assert (eval_env / "results" / "keep__baseline.failed.txt").exists()
     assert "| keep | baseline |" in run_eval.results_table()
+
+
+def test_mutant_round_skips_the_scored_modules(eval_env, monkeypatch):
+    from harness.mutants import MutantRound
+    seen = []
+    monkeypatch.setattr(run_eval, "DockerRunner", LocalRunner)      # pretend Docker is there
+    monkeypatch.setattr(run_eval, "kill_mutants",
+                        lambda provider, toolbox, tracker, modules: seen.append(modules) or MutantRound())
+    repo = {"name": "practice", "tag": "local", "mutate": ["calculator.py"]}
+    r = run_eval.run_method("agent", repo, FakeLLM(), LocalRunner(), 0.25, False, False)
+    assert seen and "calculator.py" not in seen[0]
+    assert r["mutant_round"]["held_out"] == ["calculator.py"]

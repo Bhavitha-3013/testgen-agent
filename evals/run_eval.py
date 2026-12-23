@@ -132,9 +132,14 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
             protect: set[str] = set()
             if use_kill and toolbox.files_written:
                 curate(toolbox)  # a passing suite first, so mutmut can run
-                mround = kill_mutants(provider, toolbox, tracker, [p.module for p in plan.plans])
+                # The scored modules are held out: showing the agent the very mutants it is
+                # graded on would inflate the score. The round works on the other modules.
+                held_out = set(repo.get("mutate", []))
+                targets = [p.module for p in plan.plans if p.module not in held_out]
+                mround = kill_mutants(provider, toolbox, tracker, targets)
                 protect = set(mround.protected_files)
-                mutant_info = {"modules": mround.modules, "files": mround.protected_files}
+                mutant_info = {"modules": mround.modules, "files": mround.protected_files,
+                               "held_out": sorted(held_out)}
                 errors += [f"mutant round {m}: {i['error']}" for m, i in mround.modules.items()
                            if i.get("error")]
             if toolbox.files_written:
@@ -209,6 +214,8 @@ def run_method(method: str, repo: dict, provider, runner, max_cost: float,
     if draft_info:
         print(f"   draft: {draft_info['tests_kept']} of {draft_info['tests_written']} one-shot tests kept")
     if method == "agent" and result["kill_mutants"]:
+        if mutant_info.get("held_out"):
+            print(f"   mutant round skips the scored modules: {', '.join(mutant_info['held_out'])}")
         print(f"   mutant round: {len(mutant_info['modules'])} modules checked, "
               f"{mutant_info['tests_kept']} mutant-catching tests kept")
         for m, i in mutant_info["modules"].items():

@@ -137,6 +137,14 @@ Problems I hit and what I learned. These become interview answers.
 - **Report it honestly.** The agent's result now contains the baseline's tests, so "agent beats
   baseline" partly measures the extra steps on top; `--no-draft` keeps the old comparison.
 
+## Hold out what you score
+
+- On tinydb (Groq), TestPilot reached 82% vs the baseline's 71% (52 vs 45 of 63 mutants). The
+  mutant round only worked on `table.py`, which isn't scored, so the gain came from the draft,
+  gap-filling and clean-up, not from seeing the scored mutants.
+- The eval now makes that a rule: the mutant round never runs on the scored modules (they are a
+  held-out set). Showing the agent the exact mutants it is graded on would inflate the score.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,
