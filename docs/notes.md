@@ -150,6 +150,16 @@ Problems I hit and what I learned. These become interview answers.
 - So the mutant round can't explain any score gain in this eval; it is a feature for real use
   (`--kill-mutants`), not a reason the numbers went up.
 
+## Check the metric can see the code
+
+- semver's mutation score was missing for both methods: mutmut 3 skips decorated functions, and
+  14 of the 15 functions in `_deprecated.py` carry `@deprecated`, so there was nothing to test.
+  semver is now scored on `version.py` (28 undecorated functions). Lesson: before choosing a
+  module to measure, check the tool can actually produce mutants for it.
+- `version.py` (35,000 characters) is too big for one Groq request (HTTP 413). The baseline and
+  the draft now fall back to the same prompt sent in parts, cut at function boundaries, so
+  neither method loses the module just because of the free tier.
+
 ## Later: project website / demo page checklist
 
 For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overflow, mobile menu,

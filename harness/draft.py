@@ -17,7 +17,7 @@ import ast
 import re
 from dataclasses import dataclass, field
 
-from harness.baseline import PROMPT, SYSTEM, extract_code
+from harness.baseline import PART_NOTE, PROMPT, SYSTEM, extract_code, is_too_large, split_source
 from harness.context import import_path
 from harness.curator import curate
 from harness.providers.base import FatalProviderError, LLMProvider
@@ -87,26 +87,48 @@ def draft_tests(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modul
         # Small-request providers (Groq's free tier) can't fit a whole module's tests in one
         # reply, so each call drafts tests for a few functions only.
         groups = function_groups(source, FUNCTIONS_PER_PART) if provider.max_context_chars else [[]]
-        for part, names in enumerate(groups, 1):
+        prompts = []
+        for names in groups:
+            only = (f"\nOnly write tests for: {', '.join(names)} (other parts are tested elsewhere)."
+                    if len(groups) > 1 else "")
+            prompts.append(PROMPT.format(module=module, import_path=import_path(module), source=source)
+                           + DRAFT_EXTRA.format(only=only))
+        part, split = 0, False
+        while prompts:
             if tracker.over_budget:
                 log("Stopping drafts: reached the budget.")
                 break
-            only = (f"\nOnly write tests for: {', '.join(names)} (other parts are tested elsewhere)."
-                    if len(groups) > 1 else "")
-            _draft_one(provider, toolbox, tracker, result, module, source, part,
-                       PROMPT.format(module=module, import_path=import_path(module), source=source)
-                       + DRAFT_EXTRA.format(only=only), log)
+            part += 1
+            status = _draft_one(provider, toolbox, tracker, result, module, part, prompts.pop(0), log)
+            if status == "too_large" and split:
+                log(f"  draft {module}: a part is still too big for one request; skipped")
+                result.errors.append(f"draft {module}: part {part} too big for one request")
+            elif status == "too_large":
+                split = True
+                # the whole file doesn't fit one request: send it in parts instead
+                pieces = split_source(source)
+                log(f"  draft {module}: too big for one request, sending it in {len(pieces)} parts")
+                prompts = [PROMPT.format(module=module, import_path=import_path(module), source=piece)
+                           + PART_NOTE.format(part=i, parts=len(pieces)) + DRAFT_EXTRA.format(only="")
+                           for i, piece in enumerate(pieces, 1)]
+                if len(pieces) == 1:
+                    break
 
     if result.files:
         curation = curate(toolbox)  # deletes failing draft tests; files that don't import go too
         result.tests_kept = sum(1 for k in curation.kept if k.split("::")[0] in result.files)
         log(f"Draft: {result.tests_kept} of {result.tests_written} tests pass and are kept "
             f"({curation.summary()})")
+        final = curation.final_report
+        if final is not None and final.failures:  # should be none left: show why, to debug
+            for f in final.failures[:3]:
+                first = (f.message.strip().splitlines() or [""])[-1][:160]
+                log(f"  still failing after clean-up: {f.test} ({f.outcome}): {first}")
     return result
 
 
 def _draft_one(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, result: DraftResult,
-               module: str, source: str, part: int, prompt: str, log) -> None:
+               module: str, part: int, prompt: str, log) -> str:
     tracker.module = module
     provider.start(SYSTEM, prompt, [])
     t0 = tracker.step_started(1, 1)
@@ -114,22 +136,25 @@ def _draft_one(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, result
         turn = provider.next_turn()
     except FatalProviderError:
         raise
-    except Exception as exc:  # e.g. the module is too big for a free tier: the planner covers it
+    except Exception as exc:  # one failed call: the planner covers what's missing
+        if is_too_large(exc):
+            return "too_large"
         message = provider.describe_error(exc)
         log(f"  draft {module}: skipped ({message.splitlines()[0][:200]})")
         result.errors.append(f"draft {module}: {message[:300]}")
-        return
+        return "error"
     tracker.model_replied(1, turn, t0)
     path = draft_file_for(module, toolbox, part)
     res = toolbox.execute("draft", "write_test_file",
                           {"path": path, "content": salvage(extract_code(turn.text))})
     if res.is_error:
         log(f"  draft {module}: not usable ({res.content.splitlines()[0][:200]})")
-        return
+        return "error"
     count = re.search(r"\((\d+) tests\)", res.content)
     result.tests_written += int(count.group(1)) if count else 0
     result.files.append(path)
     log(f"  draft {module} -> {res.content.splitlines()[0]}")
+    return "ok"
 
 
 def modules_to_draft(toolbox: Toolbox, modules: list[str]) -> list[str]:

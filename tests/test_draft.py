@@ -89,3 +89,59 @@ def test_small_request_providers_draft_a_few_functions_per_call(tmp_path):
         draft.FUNCTIONS_PER_PART = old
     assert len(Small.prompts) > 1 and all("Only write tests for:" in p for p in Small.prompts)
     assert result.files[:2] == ["tests/test_calculator_draft.py", "tests/test_calculator_draft2.py"]
+
+
+class TooLarge(Exception):
+    status_code = 413
+
+
+def big_module() -> str:
+    funcs = "\n\n".join(f"def f{i}(x):\n    return x + {i}  # {'pad ' * 40}" for i in range(60))
+    return "import math\n\n\n" + funcs + "\n"
+
+
+def test_split_source_keeps_imports_and_every_function():
+    import ast
+    from harness.baseline import split_source
+    src = big_module()
+    parts = split_source(src, 4000)
+    assert len(parts) > 1 and all(p.startswith("import math") for p in parts)
+    assert all(len(p) <= 4500 for p in parts) and all(ast.parse(p) for p in parts)
+    assert sum(p.count("def f") for p in parts) == 60
+    assert split_source("x = 1\n", 4000) == ["x = 1\n"]
+
+
+class SizeLimited(OneShot):
+    """Refuses prompts with the whole big module, answers parts with one passing test."""
+    max_context_chars = None
+    seen = []
+
+    def next_turn(self):
+        self.seen.append(self.user)
+        if self.user.count("def f") > 40:
+            raise TooLarge("Error code: 413 - Request too large")
+        n = re.search(r"def (f\d+)", self.user).group(1)
+        return LLMTurn(f"```python\nfrom big import {n}\n\ndef test_{n}():\n    assert {n}(0) == {n[1:]}\n```",
+                       [], 100, 50, "stop")
+
+
+import re  # noqa: E402
+
+
+def test_too_big_module_is_sent_in_parts(tmp_path, monkeypatch):
+    import harness.baseline as baseline
+    monkeypatch.setattr(baseline, "PART_CHARS", 4000)
+    monkeypatch.setattr(baseline.split_source, "__defaults__", (4000,))
+    (tmp_path / "big.py").write_text(big_module())
+    result = baseline.run_baseline(SizeLimited(), tmp_path, ["big.py"], Tracker(verbose=False),
+                                   log=lambda *a: None)
+    assert len(result.files_written) > 1 and not result.errors
+    assert "part 1 of" in SizeLimited.seen[1]
+
+    SizeLimited.seen.clear()
+    (tmp_path / "tests").mkdir(exist_ok=True)
+    for f in (tmp_path / "tests").glob("*.py"):
+        f.unlink()
+    toolbox = Toolbox(tmp_path, runner=LocalRunner())
+    d = draft_tests(SizeLimited(), toolbox, Tracker(verbose=False), ["big.py"], log=lambda *a: None)
+    assert len(d.files) > 1 and d.tests_kept == len(d.files)

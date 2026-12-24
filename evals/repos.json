@@ -1,5 +1,5 @@
 {
-  "_comment": "Small, dependency-free open-source Python repos, pinned to a release tag. 'only' limits which modules are tested (cost control); 'mutate' lists the modules used for mutation testing.",
+  "_comment": "Small, dependency-free open-source Python repos, pinned to a release tag. 'only' limits which modules are tested (cost control); 'mutate' lists the modules used for mutation testing (mutmut skips decorated functions, so pick modules whose functions are mostly undecorated: semver's _deprecated.py gave no mutants).",
   "repos": [
     {"name": "tinydb", "url": "https://github.com/msiemens/tinydb", "tag": "v4.9.0",
      "mutate": ["tinydb/utils.py", "tinydb/operations.py"]},
@@ -7,7 +7,7 @@
      "mutate": ["inflection/__init__.py"]},
     {"name": "semver", "url": "https://github.com/python-semver/python-semver", "tag": "3.2.1",
      "only": ["src/semver/version.py", "src/semver/_deprecated.py"],
-     "mutate": ["src/semver/_deprecated.py"]},
+     "mutate": ["src/semver/version.py"]},
     {"name": "parse", "url": "https://github.com/r1chardj0n3s/parse", "tag": "1.22.4",
      "mutate": []},
     {"name": "schedule", "url": "https://github.com/dbader/schedule", "tag": "1.2.2",
