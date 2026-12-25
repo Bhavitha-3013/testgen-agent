@@ -1,5 +1,6 @@
 "use strict";
-// The code box in the hero. It works only when web.py serves this page (it adds data-live to <html>).
+// The code box in the hero. It works when web.py serves this page (it adds data-live to <html>) and on
+// the published website (data-online too), where the app runs the agent inside the visitor's browser.
 // Opened as a file or hosted as a static site, the page shows how to start the web app instead.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -10,6 +11,7 @@
     }
     return;
   }
+  const online = document.documentElement.hasAttribute("data-online");
   const code = $("try-code"), name = $("try-name");
   let colour = null;  // from the app's highlight.js, once it has loaded
   const paint = () => {
@@ -21,7 +23,7 @@
     $("try-error").hidden = !text;
     if (!link) return;
     const a = document.createElement("a");
-    a.href = "/app/";
+    a.href = "app/";
     a.textContent = link;
     $("try-error").append(" ", a);
   };
@@ -31,7 +33,7 @@
   };
 
   const script = document.createElement("script");
-  script.src = "/app/highlight.js";
+  script.src = "app/highlight.js";
   script.onload = () => { colour = window.colourCode; paint(); };
   document.body.append(script);
 
@@ -50,6 +52,15 @@
     if (mode === "paste" && !code.value.trim()) {
       fail("Paste some Python code first.");
       return code.focus();
+    }
+    if (online) {  // the app picks this up and starts the run, or asks for a key first
+      try {
+        sessionStorage.setItem("testpilot-run", JSON.stringify({ mode, code: code.value, name: name.value }));
+      } catch {
+        return fail("Your browser didn't let this page pass the code on.", "Open the app and paste it there");
+      }
+      location.href = "app/";
+      return;
     }
     busy(true);
     try {
@@ -74,11 +85,11 @@
   $("try-clear").addEventListener("click", () => { code.value = ""; name.value = "my_code.py"; paint(); fail(""); code.focus(); });
 
   (async () => {
-    json("/api/setup").then((setup) => {
+    if (!online) json("/api/setup").then((setup) => {
       $("try-privacy").textContent = setup.provider === "ollama" ? "Code stays on this computer." : `Code is sent to ${provider(setup)}.`;
     }).catch(() => {});
     if (!code.value) {
-      const response = await fetch("/example.py").catch(() => null);
+      const response = await fetch(online ? "app/example.py" : "/example.py").catch(() => null);
       if (response && response.ok && !code.value) {
         code.value = (await response.text()).trimEnd();
         name.value = "shipping.py";

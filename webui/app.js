@@ -17,7 +17,11 @@ const MAX_BYTES = 20e6, MAX_FILES = 2000;
 let mode = "paste", folder = null, setup = null;
 let jobId = null, logCount = 0, timer = null, stopping = false;
 
+// On the public website there is no web.py: online/online.js answers instead and runs the agent here.
+const online = window.TestPilotOnline;
+
 async function api(path, body) {
+  if (online) return online.api(path, body);
   const options = body === undefined ? {} : {
     method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   };
@@ -58,7 +62,7 @@ async function checkSetup() {
     step("Start Docker Desktop.", "Open it from the Start menu and wait until it says \"Engine running\". "
       + "The tests run inside it, so AI-written code can't touch your files.");
   }
-  if (!setup.key_ok) {
+  if (!setup.key_ok && !online) {
     let text = `Create a ${setup.free ? "free " : ""}key, then open the .env file and paste it right after ${setup.key_var}= and save the file.`;
     if (setup.env_txt) text += " Your file is called .env.txt right now, so the first command fixes its name.";
     const first = setup.env_txt ? "ren .env.txt .env\n" : setup.env_exists ? "" : "copy .env.example .env\n";
@@ -67,22 +71,37 @@ async function checkSetup() {
     link.href = setup.key_url; link.target = "_blank"; link.rel = "noopener";
     li.append(link);
   }
-  const provider = setup.provider[0].toUpperCase() + setup.provider.slice(1);
+  if (online) showKeySetup(steps);
+  const provider = online ? online.PROVIDERS[setup.provider].name : setup.provider[0].toUpperCase() + setup.provider.slice(1);
   const chip = (ok, name, yes, no) => {
     const li = el("li", undefined, ok ? "pill good" : "pill bad");
     li.append(icon(name), ok ? yes : no);
     return li;
   };
   $("ready").replaceChildren(
-    chip(setup.docker_ok, "box", setup.sandbox === "local" ? "No sandbox" : "Docker ready", "Docker offline"),
-    chip(setup.key_ok, "zap", `${provider} ready`, `${provider} key missing`));
-  $("setup-steps").replaceChildren(...steps);
-  $("setup").hidden = !steps.length || document.body.dataset.view !== "input";
+    chip(setup.docker_ok, "box", online ? "Runs in this tab" : setup.sandbox === "local" ? "No sandbox" : "Docker ready", "Docker offline"),
+    chip(setup.key_ok, "zap", `${provider} ready`, online ? "No AI key yet" : `${provider} key missing`));
+  if (!online) $("setup-steps").replaceChildren(...steps);
+  $("setup").hidden = online || !steps.length || document.body.dataset.view !== "input";
   $("go").disabled = steps.length > 0;
   $("demo").disabled = !setup.docker_ok || !setup.packages_ok;
-  $("privacy").textContent = setup.provider === "ollama"
+  $("privacy").textContent = online
+    ? `Your code goes from this browser to ${setup.key_ok ? provider : "the AI service you choose"}, not to TestPilot. Avoid proprietary source code. Demo mode uses prepared responses and no AI.`
+    : setup.provider === "ollama"
     ? "Code stays on this computer. Demo mode executes locally using prepared responses."
     : `Code is transmitted to ${provider} for test generation; avoid proprietary source code. Demo mode executes locally using prepared responses.`;
+}
+
+// The website's own key step: the visitor brings a free key, and it stays in this tab.
+function showKeySetup(steps) {
+  $("forget").hidden = !setup.key_ok;
+  $("key-form").hidden = setup.key_ok || document.body.dataset.view !== "input";
+  if (!setup.key_ok) steps.push($("key-form"));
+}
+function drawKeyLink() {
+  const { name, url } = online.PROVIDERS[$("key-provider").value];
+  $("key-link").href = url;
+  $("key-link").textContent = `Get a free ${name} key`;
 }
 
 // ---- input
@@ -140,6 +159,7 @@ async function start(kind) {
   showError("");
   const body = { mode: kind, size: document.querySelector("[name=size]:checked").value };
   $("go").disabled = $("demo").disabled = true;
+  $("starting").hidden = !online;
   try {
     if (kind === "paste") {
       Object.assign(body, { code: $("code").value, name: $("name").value });
@@ -153,7 +173,8 @@ async function start(kind) {
   } catch (error) {
     showError(error.message);
   } finally {
-    $("go").disabled = $("setup-steps").children.length > 0;
+    $("starting").hidden = true;
+    $("go").disabled = $("setup-steps").children.length > 0 || Boolean(online && !setup?.key_ok);
     $("demo").disabled = !(setup && setup.docker_ok && setup.packages_ok);
   }
 }
@@ -234,7 +255,8 @@ function show(view) {
   const input = view === "input";
   document.body.dataset.view = view;
   for (const id of ["input", "run", "result"]) $(id).hidden = id !== view;
-  $("setup").hidden = !input || !$("setup-steps").children.length;
+  if (online) $("key-form").hidden = !input || setup?.key_ok;
+  $("setup").hidden = Boolean(online) || !input || !$("setup-steps").children.length;
   $("details").hidden = $("viewer").hidden = $("files").hidden = input;
   $("details").open = false;
   $("input-bar").hidden = !input;
@@ -393,7 +415,8 @@ function finish(job) {
   $("tests").replaceChildren(...r.tests.map(testCard));
   if (files) {
     const how = el("p", "To run locally, unzip the download into your project folder and run ", "dim");
-    how.append(el("code", "python -m pytest"), ". Also saved in ", el("code", r.folder), ".");
+    how.append(el("code", "python -m pytest"), ".");
+    if (!online) how.append(" Also saved in ", el("code", r.folder), ".");
     $("tests").append(how);
   }
   $("removed").replaceChildren(...r.removed.map(({ test, why }) => {
@@ -465,7 +488,7 @@ function setCode(code, name) {
   showError("");
 }
 async function loadExample() {
-  const response = await fetch("/example.py");
+  const response = await fetch(online ? "example.py" : "/example.py");
   if (response.ok) setCode((await response.text()).trimEnd(), "shipping.py");
 }
 
@@ -504,10 +527,38 @@ $("again").addEventListener("click", () => {
   scrollTo(0, 0);
 });
 
+if (online) {
+  $("key-provider").addEventListener("change", drawKeyLink);
+  drawKeyLink();
+  $("key-form").addEventListener("submit", (e) => {
+    e.preventDefault();
+    try {
+      online.saveKey($("key-provider").value, $("key-value").value);
+    } catch (error) {
+      $("key-error").textContent = error.message;
+      $("key-error").hidden = false;
+      return;
+    }
+    $("key-value").value = "";
+    $("key-error").hidden = true;
+    checkSetup();
+    $("go").focus();
+  });
+  $("forget").addEventListener("click", () => { online.forgetKey(); checkSetup(); });
+  $("download").addEventListener("click", (e) => { e.preventDefault(); online.download(); });
+}
+
 (async () => {
   drawEditor();
   if (location.hash === "#folder") showTab("folder");
-  checkSetup();
+  const ready = checkSetup();
+  const handed = online?.handedOver();  // started from the landing page
+  if (handed) {
+    if (handed.mode === "paste") setCode(handed.code, handed.name); else await loadExample();
+    await ready;
+    if (handed.mode === "demo" || setup.key_ok) start(handed.mode); else $("key-value").focus();
+    return;
+  }
   try {
     const job = await api("/api/job");
     if (!$("code").value) await loadExample();

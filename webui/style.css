@@ -15,7 +15,7 @@
   --c-key: #4f46e5; --c-str: #047857; --c-num: #b45309; --c-com: #64748b; --c-def: #0f172a;
 }
 *, ::before, ::after { box-sizing: border-box; min-width: 0; }
-[hidden] { display: none !important; }
+[hidden], html:not([data-online]) [data-online-only], html[data-online] [data-local-only] { display: none !important; }
 html, body { height: 100%; }
 body { margin: 0; display: flex; flex-direction: column; font: 15px/1.55 var(--sans); color: var(--ink); background: var(--panel); -webkit-font-smoothing: antialiased; }
 button, input { font: inherit; color: inherit; }
@@ -189,6 +189,12 @@ body > .alert { margin: 0; border-width: 0 0 1px; border-radius: 0; }
 .setup ol { margin: 10px 0 16px; padding-left: 20px; } .setup li { margin-bottom: 12px; }
 .setup pre { margin: 8px 0; padding: 12px 14px; border-radius: 8px; overflow-x: auto; background: var(--slate-900); color: var(--slate-ink); font-size: 12.5px; }
 .setup a { color: var(--accent-deep); font-weight: 500; }
+.setup p { margin: 8px 0 0; font-size: 14px; } .setup .dim { font-size: 13px; }
+.key-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
+.key-row :is(select, input) { height: 40px; padding: 0 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--card); font-size: 14px; }
+.key-row input { flex: 1 1 180px; font-family: var(--mono); }
+.info a { color: var(--accent); }
+.link-dark { margin-top: 12px; padding: 4px 0; border: 0; background: none; color: var(--accent); font-size: 13.5px; text-decoration: underline; cursor: pointer; }
 .notes { margin: 20px 0 0; padding: 12px 14px 12px 32px; border: 1px solid #fde68a; border-radius: 8px; background: #fffbeb; font-size: 14px; }
 
 @media (max-width: 860px) {

@@ -13,3 +13,7 @@ examples/practice_repo/tests/
 
 # evaluation clones
 evals/repos/
+
+# the built website (scripts/build_site.py)
+_site/
+.cache/

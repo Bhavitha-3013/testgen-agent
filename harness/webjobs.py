@@ -118,7 +118,7 @@ def save_project(files: dict[str, bytes], dest: Path) -> None:
 # (pattern in cli.py's or an API's error text, what to tell the person)
 KNOWN_ERRORS = [
     (r"daily limit for \w+ model", "The free daily limit is used up. Try again tomorrow."),
-    (r"\b401\b|invalid_api_key|Invalid API Key",
+    (r"\b401\b|invalid_api_key|Invalid API Key|API key not valid|valid API key",
      "The API key was refused. Check the key in your .env file, or make a new one."),
     (r"Docker is not running|docker API|docker daemon|docker run failed|dockerDesktopLinuxEngine",
      "Docker stopped responding. Open Docker Desktop, wait for \"Engine running\", then try again."),
@@ -197,6 +197,8 @@ class Progress:
                 or re.match(r"[\w.]*(Error|Exception|DailyLimitReached|ContextTooSmall): ", text):
             for pattern, message in KNOWN_ERRORS:
                 if re.search(pattern, text):
+                    if "try again" in message and any("daily limit" in n for n in self.notes):
+                        break  # the same error's second line: a few minutes won't help
                     self.note(message)
                     break
 
