@@ -10,7 +10,7 @@
 </head>
 <body data-view="input">
   <header>
-    <span class="logo"><img src="favicon.svg" alt="" width="28" height="28">TestPilot</span>
+    <span class="logo"><img src="favicon.svg" alt="" width="24" height="24">TestPilot</span>
     <ul class="ready" id="ready" aria-label="Setup"></ul>
   </header>
   <p id="lost" class="alert" role="alert" hidden>This page lost contact with TestPilot. Check that the
@@ -75,14 +75,14 @@
       </section>
 
       <form id="input" novalidate>
-        <h1>Get tests that catch bugs</h1>
-        <p class="lead">TestPilot writes pytest tests for the code on this screen, runs every one in Docker,
-          and deletes the ones that fail.</p>
+        <h1>Generate unit tests</h1>
+        <p class="lead">Get a pytest file for the code on the left. Every test is run in Docker, and the ones
+          that fail are removed.</p>
         <fieldset class="sizes">
-          <legend>How far should it go?</legend>
-          <label><input type="radio" name="size" value="small"><b>Quick</b><span>30,000 tokens</span></label>
-          <label><input type="radio" name="size" value="normal" checked><b>Normal</b><span>90,000 tokens</span></label>
-          <label><input type="radio" name="size" value="large"><b>Deep</b><span>180,000 tokens</span></label>
+          <legend>Token limit</legend>
+          <label><input type="radio" name="size" value="small"><b>Quick</b><span>30,000</span></label>
+          <label><input type="radio" name="size" value="normal" checked><b>Normal</b><span>90,000</span></label>
+          <label><input type="radio" name="size" value="large"><b>Deep</b><span>180,000</span></label>
         </fieldset>
         <div class="row">
           <button type="submit" class="btn primary" id="go">Generate tests</button>
@@ -113,27 +113,25 @@
       <p class="dim" id="patience" hidden>You can use other tabs while this runs. Keep the PowerShell window open.</p>
 
       <section id="result" hidden aria-labelledby="result-title">
+        <p id="verdict" class="verdict"></p>
         <div class="row between">
           <h1 id="result-title" tabindex="-1"></h1>
-          <button type="button" class="btn quiet" id="again">Test other code</button>
+          <div class="row">
+            <button type="button" class="btn quiet" id="again">Test other code</button>
+            <a class="btn primary" href="/api/tests.zip" id="download" hidden></a>
+          </div>
         </div>
         <p id="result-sub" class="lead"></p>
         <ul id="notes" class="notes" hidden></ul>
-        <div class="row" id="take" hidden>
-          <a class="btn primary" href="/api/tests.zip" id="download"></a>
-          <button type="button" class="btn quiet" id="see">See the code</button>
-        </div>
-        <div id="coverage" class="coverage" hidden>
-          <p class="big"><b id="num-after"></b><span>of your code's lines<br>run during the tests</span></p>
-          <div class="meter" id="meter" role="img"><i id="bar-after"></i><i id="bar-before"></i></div>
-          <p class="dim" id="num-before"></p>
-        </div>
         <dl class="figures" id="figures"></dl>
         <p class="dim" id="checks" hidden></p>
-        <h2 id="tests-title" class="section" hidden></h2>
-        <div id="tests"></div>
-        <details id="removed" hidden><summary></summary><ul></ul></details>
-        <p class="dim" id="saved" hidden></p>
+        <div class="views" id="views" role="tablist" aria-label="Results">
+          <button type="button" role="tab" id="view-tests" aria-controls="tests"></button>
+          <button type="button" role="tab" id="view-removed" aria-controls="removed"></button>
+          <button type="button" role="tab" id="view-details" aria-controls="details">Log</button>
+        </div>
+        <div id="tests" role="tabpanel" aria-labelledby="view-tests"></div>
+        <ul id="removed" class="removed" role="tabpanel" aria-labelledby="view-removed" hidden></ul>
       </section>
 
       <details id="details" hidden>

@@ -1,5 +1,6 @@
 import pytest
 
+from harness import quality
 from harness.quality import check_source, remove_tests, split_nodeid
 
 GOOD_AND_BAD = '''
@@ -110,3 +111,10 @@ def test_only_mocks_with_patch_decorator_flagged():
             "@patch('db.DB')\ndef test_a(fake_db):\n    m = MagicMock()\n    fake_db(m)\n"
             "    fake_db.assert_called_once_with(m)\n")
     assert "mocked" in check_source(body)[1][0].problem
+
+
+def test_removing_a_test_leaves_no_gap():
+    test = "def test_{0}():\n    assert {0} == {0}\n"
+    source = "\n\n".join(test.format(n) for n in "abc")
+    left, count = quality.remove_tests_from_source(source, {"test_b"})
+    assert count == 2 and left == test.format("a") + "\n\n" + test.format("c")

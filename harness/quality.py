@@ -176,7 +176,10 @@ def remove_tests_from_source(source: str, names: set[str]) -> tuple[str, int]:
     tests = find_tests(tree)
     lines = source.splitlines(keepends=True)
     for t in sorted((t for t in tests if t.name in names), key=lambda t: t.start, reverse=True):
-        del lines[t.start - 1:t.end]
+        end = t.end
+        while end < len(lines) and not lines[end].strip():
+            end += 1  # the blank lines after a test go with it, so no big gaps are left
+        del lines[t.start - 1:end]
     remaining = len(tests) - sum(1 for t in tests if t.name in names)
     new_source = "".join(lines)
     # a class whose only tests were removed would be empty: give it a body

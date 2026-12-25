@@ -260,6 +260,7 @@ function show(view) {
   for (const id of ["input", "run", "result"]) $(id).hidden = id !== view;
   $("setup").hidden = !input || !$("setup-steps").children.length;
   $("details").hidden = $("viewer").hidden = $("files").hidden = input;
+  $("details").open = false;
   $("input-bar").hidden = !input;
   $("key").hidden = true;
   $("line").hidden = view === "result";
@@ -341,35 +342,41 @@ async function poll() {
   }
 }
 
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+
 function finish(job) {
-  const r = job.result, count = r.kept;
+  const r = job.result, count = r.kept, files = r.tests.length;
+  const passed = Number((r.final || "").match(/^(\d+) passed/)?.[1] || 0);
+  const failed = /\d+ (failed|errors?)/.test(r.final || "");
   show("result");
-  const title = job.state === "stopped" ? "Stopped" : job.state === "empty" ? "No tests this time"
-    : r.checked ? `${count} test${count === 1 ? "" : "s"} written for ${job.title}` : "Tests written, not fully checked";
+  $("again").hidden = false;
+
+  const good = job.state === "done" && r.checked && !failed;
+  $("verdict").className = `verdict ${good ? "good" : "warn"}`;
+  $("verdict").textContent = good ? `All ${plural(passed, "check")} passed`
+    : job.state === "stopped" ? "Stopped before the end" : files ? "Not fully checked" : "Nothing to download";
+  const title = files ? `Tests for ${job.title}` : `No tests for ${job.title}`;
   $("result-title").textContent = title;
   document.title = `${title} - TestPilot`;
-  const files = r.tests.length, passed = Number((r.final || "").match(/^(\d+) passed/)?.[1] || 0);
-  let sub = !r.checked || !files ? ""
-    : `Your result is ${files === 1 ? `the test file ${r.tests[0].file}` : `${files} test files`}. Keep ${files === 1 ? "it" : "them"} with your code and run ${files === 1 ? "it" : "them"} after every change: if a change breaks something, a test fails and shows you where.`;
+
+  const it = files === 1 ? "it" : "them";
+  let sub = "";
   if (job.state === "stopped") {
-    sub = r.tests.length ? "These tests were written before you stopped. They weren't checked, so some may fail."
-      : "No tests had been written yet.";
+    sub = files ? "These tests were written before you stopped, so some of them may fail." : "You stopped before any test was written.";
+  } else if (files) {
+    sub = `The result is ${files === 1 ? "one test file" : `${files} test files`}. Keep ${it} with your code and run ${it} after each change to catch anything that breaks.`;
   }
-  if (job.demo && job.state === "done") sub += " The demo's test code was prepared in advance. The test runs, coverage and clean-up are real.";
+  if (job.demo && job.state === "done") sub += " In this demo the test code was prepared in advance. The test runs, coverage and clean-up are real.";
   $("result-sub").textContent = sub;
   $("notes").replaceChildren(...r.notes.map((n) => el("li", n)));
   $("notes").hidden = !r.notes.length;
+  $("download").hidden = !files;
+  $("download").textContent = files === 1 ? "Download test file" : "Download test files";
 
-  const hasCoverage = r.tests.length > 0 && typeof r.coverage_after === "number";
-  $("coverage").hidden = !hasCoverage;
+  // coverage: the figure here, and the colours in the code on the left
+  const hasCoverage = files > 0 && typeof r.coverage_after === "number";
   marks = {};
   if (hasCoverage) {
-    const before = Math.round(r.coverage_before), after = Math.round(r.coverage_after);
-    $("num-after").textContent = `${after}%`;
-    $("num-before").textContent = `Before: ${before}%`;
-    $("bar-after").style.width = `${after}%`;
-    $("bar-before").style.width = `${before}%`;
-    $("meter").setAttribute("aria-label", `Coverage went from ${before}% to ${after}%`);
     for (const [file, c] of Object.entries(r.coverage)) {
       marks[file] = {};
       for (const n of c.executed) marks[file][n] = "hit";
@@ -383,53 +390,87 @@ function finish(job) {
     $("viewer").scrollTop = 0;
   }
 
-  const figures = [["Time", clock(job.seconds)]];
-  if (r.checked) figures.unshift(["Tests kept", count], ["Checks passed", passed], ["Thrown away", r.removed.length]);
-  if (job.progress.tokens) figures.push(["Tokens used", job.progress.tokens.toLocaleString("en")]);
-  $("figures").replaceChildren(...figures.map(([label, value]) => {
-    const box = el("div");
-    box.append(el("dt", label), el("dd", value));
+  const figure = (label, value, extra) => {
+    const box = el("div"), dd = el("dd", value);
+    if (extra) dd.append(extra);
+    box.append(el("dt", label), dd);
     return box;
-  }));
-
+  };
+  const figures = [];
+  if (hasCoverage) {
+    const before = Math.round(r.coverage_before), after = Math.round(r.coverage_after);
+    const box = figure("Line coverage", `${after}%`, el("small", `from ${before}%`));
+    const meter = el("div", undefined, "meter"), bar = el("i");
+    bar.style.width = `${after}%`;
+    meter.append(bar);
+    box.append(meter);
+    box.className = "wide";
+    figures.push(box);
+  }
+  if (r.checked) figures.push(figure("Tests", count), figure("Checks", passed));
+  figures.push(figure("Time", clock(job.seconds)));
+  if (job.progress.tokens) figures.push(figure("Tokens", job.progress.tokens.toLocaleString("en")));
+  $("figures").replaceChildren(...figures);
   $("checks").hidden = !r.checked || passed <= count;
-  $("checks").textContent = r.had_tests ? "Checks passed includes the tests this folder already had."
-    : `${count} tests make ${passed} checks because some tests run several times with different values.`;
+  $("checks").textContent = r.had_tests ? "Checks includes the tests this folder already had."
+    : `${plural(count, "test")} made ${passed} checks because some tests run several times with different values.`;
 
-  $("take").hidden = $("saved").hidden = $("tests-title").hidden = !files;
-  $("download").textContent = files === 1 ? "Download the test file" : `Download ${files} test files`;
-  $("tests-title").textContent = files === 1 ? "Your test file" : "Your test files";
-  $("saved").replaceChildren("To run them yourself, unzip the download into the folder with your code and run ",
-    el("code", "python -m pytest"), " there. A copy is also saved in ", el("code", r.folder));
-  $("tests").replaceChildren(...r.tests.map(({ file, content }) => {
-    const card = el("article", undefined, "file"), head = el("header"), copy = el("button", "Copy", "btn");
-    copy.type = "button";
-    copy.setAttribute("aria-label", `Copy ${file}`);
-    copy.addEventListener("click", async () => {
-      try { await navigator.clipboard.writeText(content); copy.textContent = "Copied"; }
-      catch { copy.textContent = "Couldn't copy"; }
-      setTimeout(() => { copy.textContent = "Copy"; }, 2000);
-    });
-    const code = el("pre");
-    code.tabIndex = 0;
-    colour(code, content.trim().replace(/\n{4,}/g, "\n\n\n"));
-    head.append(el("h2", file), copy);
-    card.append(head, code);
-    return card;
-  }));
-
-  $("removed").hidden = !r.removed.length;
-  $("removed").open = r.removed.length > 0 && r.removed.length < 4;
-  $("removed").querySelector("summary").textContent =
-    `Why ${r.removed.length} test${r.removed.length === 1 ? " was" : "s were"} thrown away`;
-  $("removed").querySelector("ul").replaceChildren(...r.removed.map(({ test, why }) => {
+  $("tests").replaceChildren(...r.tests.map(testCard));
+  if (files) {
+    const how = el("p", "To run the tests yourself, unzip the download into the folder with your code and run ", "dim");
+    how.append(el("code", "python -m pytest"), " there. A copy is also saved in ", el("code", r.folder), ".");
+    $("tests").append(how);
+  }
+  $("removed").replaceChildren(...r.removed.map(({ test, why }) => {
     const li = el("li");
-    const reason = why === "still failing at the end" ? "It failed when it was run" : why === "no assertions" ? "It ran the code but checked nothing" : why[0].toUpperCase() + why.slice(1);
+    const reason = why === "still failing at the end" ? "Failed when it was run"
+      : why === "no assertions" ? "Ran the code but checked nothing" : why[0].toUpperCase() + why.slice(1);
     li.append(el("code", test.split("::").pop()), el("span", reason));
     return li;
   }));
+  $("view-tests").hidden = !files;
+  $("view-tests").replaceChildren(files === 1 ? "Test file" : "Test files", el("b", files));
+  $("view-removed").hidden = !r.removed.length;
+  $("view-removed").replaceChildren("Removed tests", el("b", r.removed.length));
+  showView(files ? "tests" : r.removed.length ? "removed" : "details");
   document.querySelector(".work").scrollTop = 0;
   $("result-title").focus({ preventScroll: true });
+}
+
+function showView(name, focus) {
+  for (const id of ["tests", "removed", "details"]) {
+    const on = id === name;
+    $(id).hidden = !on;
+    $("view-" + id).setAttribute("aria-selected", String(on));
+    $("view-" + id).tabIndex = on ? 0 : -1;
+  }
+  $("details").open = true;
+  if (focus) $("view-" + name).focus();
+}
+
+// One test file, with line numbers. Long lines wrap, so nothing is hidden off the side.
+function testCard({ file, content }) {
+  const card = el("article", undefined, "file"), head = el("header"), copy = el("button", "Copy", "btn quiet");
+  copy.type = "button";
+  copy.setAttribute("aria-label", `Copy ${file}`);
+  copy.addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText(content); copy.textContent = "Copied"; }
+    catch { copy.textContent = "Couldn't copy"; }
+    setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+  });
+  const code = el("div", undefined, "listing");
+  code.append(...colourLines(content.trimEnd()).map((parts, i) => {
+    const line = el("div"), text = el("span");
+    const indent = content.split("\n", i + 1)[i].search(/\S|$/);
+    text.style.paddingLeft = `${indent + 2}ch`;   // wrapped lines start a little further in
+    text.style.textIndent = `-${indent + 2}ch`;
+    text.append(...parts);
+    line.append(el("i", i + 1), text);
+    return line;
+  }));
+  head.append(el("h2", file), copy);
+  card.append(head, code);
+  return card;
 }
 
 // ---- the editor
@@ -471,7 +512,13 @@ $("stop").addEventListener("click", async () => {
   $("stop").textContent = "Stopping...";
   try { await api("/api/stop", {}); } catch { stopping = false; }
 });
-$("see").addEventListener("click", () => $("tests-title").scrollIntoView({ block: "start" }));
+for (const id of ["tests", "removed", "details"]) $("view-" + id).addEventListener("click", () => showView(id));
+$("views").addEventListener("keydown", (e) => {
+  if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
+  const ids = ["tests", "removed", "details"].filter((id) => !$("view-" + id).hidden);
+  const at = ids.findIndex((id) => !$(id).hidden);
+  showView(ids[(at + (e.key === "ArrowRight" ? 1 : ids.length - 1)) % ids.length], true);
+});
 $("again").addEventListener("click", () => {
   show("input");
   document.title = "TestPilot";
