@@ -176,6 +176,29 @@ Free calls cost $0, so `--max-cost` can't stop a run; use `--max-tokens` instead
 daily allowance, and 300,000 on Ollama, which has no daily limit. Groq calls are paced to stay under its per-minute limits; if the daily
 limit runs out, the run stops with a message saying to continue tomorrow.
 
+## Use it in your browser
+
+`web.py` opens TestPilot as a page on your own computer. Paste Python code or choose a folder, click
+**Generate tests**, and see the tests, the coverage before and after, and what was thrown away.
+
+Windows PowerShell, in the `testgen-agent` folder, with Docker Desktop running:
+
+```powershell
+python -m pip install -r requirements.txt     # first time only
+python web.py
+```
+
+Your browser opens http://127.0.0.1:8765. Keep the PowerShell window open while you use the page, and
+press Ctrl+C in it when you're done. If Docker or the key in `.env` is missing, the page says what to do.
+**Play the demo** needs Docker but no key.
+
+- It runs `cli.py` for you, with Groq by default. For another provider: `python web.py --provider gemini`.
+- On Groq's free tier a run pauses often (8,000 tokens a minute). The page shows a clock, the current
+  step and a countdown for each pause, so you can tell it is still working.
+- Only your computer can open the page. Your Python code does go to the AI provider.
+- It works on a copy in `runs/web/`, so your own folder is never changed. Files starting with a dot
+  (such as `.env`) and `venv` folders are not copied.
+
 ## Quick start
 
 ```bash
@@ -216,7 +239,10 @@ python -m pytest
 
 ```
 testgen-agent/
+├── web.py                # the local web page: python web.py
+├── webui/                # its HTML, CSS and JavaScript (no build step)
 ├── harness/
+│   ├── webjobs.py        # one run started from the page: input checks, progress, result
 │   ├── agent_loop.py     # core loop + system prompt
 │   ├── tools.py          # list_files, read_file, write_test_file, run_tests
 │   ├── providers/        # Claude, OpenAI/Gemini, scripted (fake) adapters

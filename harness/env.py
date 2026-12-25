@@ -23,14 +23,12 @@ class MissingKeyError(Exception):
     pass
 
 
-def load_env_file() -> Path | None:
-    """Read KEY=value lines from .env (current folder first, then the project folder).
-
-    Values already set in the environment win. Returns the file used, if any.
-    """
+def read_env_file() -> tuple[Path | None, dict[str, str]]:
+    """Find .env (current folder first, then the project folder) and return its KEY=value lines."""
     for folder in (Path.cwd(), PROJECT_ROOT):
         path = folder / ".env"
         if path.is_file():
+            values = {}
             for raw in path.read_text(encoding="utf-8-sig").splitlines():
                 line = raw.strip()
                 if not line or line.startswith("#") or "=" not in line:
@@ -38,10 +36,22 @@ def load_env_file() -> Path | None:
                 key, value = line.split("=", 1)
                 key = key.strip().removeprefix("export ").strip()
                 value = value.split(" #", 1)[0].strip().strip('"').strip("'")
-                if value and not os.environ.get(key):
-                    os.environ[key] = value
-            return path
-    return None
+                if value:
+                    values.setdefault(key, value)
+            return path, values
+    return None, {}
+
+
+def load_env_file() -> Path | None:
+    """Copy the values in .env into the environment.
+
+    Values already set in the environment win. Returns the file used, if any.
+    """
+    path, values = read_env_file()
+    for key, value in values.items():
+        if not os.environ.get(key):
+            os.environ[key] = value
+    return path
 
 
 def require_key(provider: str, env_file: Path | None) -> None:

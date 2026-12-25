@@ -241,6 +241,15 @@ class LocalRunner(Runner):
         return proc.returncode, proc.stdout + proc.stderr, False
 
 
+JOB_LABEL = "testpilot.job"
+
+
+def job_label_args() -> list[str]:
+    """The local web page sets TESTPILOT_JOB, so its Stop button can find this run's containers."""
+    job = os.environ.get("TESTPILOT_JOB")
+    return ["--label", f"{JOB_LABEL}={job}"] if job else []
+
+
 class DockerRunner(Runner):
     """Runs pytest inside a locked-down Docker container."""
 
@@ -280,7 +289,7 @@ class DockerRunner(Runner):
 
     def command(self, repo_root: Path, args: list[str], out_dir: Path, name: str) -> list[str]:
         return [
-            "docker", "run", "--rm", "--name", name,
+            "docker", "run", "--rm", "--name", name, *job_label_args(),
             "--network", "none",
             "--memory", self.memory, "--cpus", self.cpus, "--pids-limit", "256",
             "--read-only", "--tmpfs", "/tmp:rw,size=64m",
@@ -309,7 +318,7 @@ class DockerRunner(Runner):
                   + show +
                   '&& mutmut export-cicd-stats > /dev/null && echo && cat mutants/mutmut-cicd-stats.json')
         cmd = [
-            "docker", "run", "--rm", "--name", name, "--network", "none",
+            "docker", "run", "--rm", "--name", name, *job_label_args(), "--network", "none",
             "--memory", "1g", "--cpus", "2", "--pids-limit", "512",
             "--read-only", "--tmpfs", "/tmp:rw,size=128m", "--tmpfs", "/work:rw,exec,size=512m,mode=1777",
             "--security-opt", "no-new-privileges", "--cap-drop", "ALL",

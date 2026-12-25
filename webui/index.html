@@ -1,0 +1,108 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TestPilot</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <span class="logo"><img src="favicon.svg" alt="" width="30" height="30">TestPilot</span>
+      <span class="where">Running on this computer</span>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <p id="lost" class="alert" role="alert" hidden>This page lost contact with TestPilot. Check that the
+      PowerShell window is still open. If you closed it, run <code>python web.py</code> again.</p>
+
+    <section id="setup" class="card setup" hidden aria-labelledby="setup-title">
+      <h2 id="setup-title">Finish setting up</h2>
+      <ol id="setup-steps"></ol>
+      <button type="button" class="btn quiet" id="recheck">Check again</button>
+    </section>
+
+    <form id="input" novalidate>
+      <h1>Generate tests for your Python code</h1>
+      <div class="tabs" role="tablist" aria-label="Where is your code?">
+        <button type="button" role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste code</button>
+        <button type="button" role="tab" id="tab-folder" aria-controls="panel-folder" aria-selected="false" tabindex="-1">Choose a folder</button>
+      </div>
+
+      <div class="card panel" id="panel-paste" role="tabpanel" aria-labelledby="tab-paste">
+        <div class="row between">
+          <label for="code">Python code</label>
+          <button type="button" class="link" id="example">Use an example</button>
+        </div>
+        <textarea id="code" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off"
+          placeholder="def add(a, b):&#10;    return a + b"></textarea>
+        <label for="name">File name</label>
+        <input id="name" type="text" value="my_code.py" spellcheck="false" autocomplete="off" aria-describedby="name-help">
+        <p class="help" id="name-help">The tests will import your code by this name.</p>
+      </div>
+
+      <div class="card panel" id="panel-folder" role="tabpanel" aria-labelledby="tab-folder" hidden>
+        <input id="folder" type="file" webkitdirectory multiple class="sr" tabindex="-1" aria-hidden="true">
+        <button type="button" class="btn quiet" id="pick">Choose folder</button>
+        <p id="picked" class="picked" role="status">No folder chosen yet.</p>
+        <p class="help">Your browser may ask if you want to "upload" the files. They are only copied to
+          TestPilot's own folder on this computer. Your original folder is never changed.</p>
+      </div>
+
+      <div class="row actions">
+        <button type="submit" class="btn primary" id="go">Generate tests</button>
+        <label class="size" for="size">Stop after
+          <select id="size">
+            <option value="small">30,000 tokens (quick)</option>
+            <option value="normal" selected>90,000 tokens (normal)</option>
+            <option value="large">180,000 tokens (big projects)</option>
+          </select>
+        </label>
+      </div>
+      <p id="error" class="alert" role="alert" hidden></p>
+      <p class="help" id="privacy"></p>
+      <p class="help">Just want to see how it works?
+        <button type="button" class="link" id="demo">Play the demo</button>. It replays saved AI answers on a
+        small calculator, so it needs Docker but no key.</p>
+    </form>
+
+    <section id="run" class="card" hidden aria-labelledby="run-title">
+      <div class="row between">
+        <h1 id="run-title"></h1>
+        <button type="button" class="btn quiet" id="stop">Stop</button>
+      </div>
+      <p class="clock"><span class="pulse" aria-hidden="true"></span><span id="clock">0:00</span></p>
+      <p id="doing" class="doing" role="status"></p>
+      <p id="wait" class="wait" hidden></p>
+      <ol id="stages" class="stages"></ol>
+      <p id="counts" class="help"></p>
+      <p class="help" id="patience">You can use other tabs while this runs. Keep the PowerShell window open.</p>
+    </section>
+
+    <section id="result" hidden aria-labelledby="result-title">
+      <div class="row between">
+        <h1 id="result-title" tabindex="-1"></h1>
+        <button type="button" class="btn quiet" id="again">Test something else</button>
+      </div>
+      <p id="result-sub" class="sub"></p>
+      <ul id="notes" class="notes" hidden></ul>
+      <div id="coverage" class="card coverage" hidden>
+        <div class="bar"><span>Before</span><div class="track"><div class="fill" id="bar-before"></div></div><b id="num-before"></b></div>
+        <div class="bar"><span>After</span><div class="track"><div class="fill now" id="bar-after"></div></div><b id="num-after"></b></div>
+        <p class="help">Share of your code's lines that run during the tests.</p>
+      </div>
+      <div id="tests"></div>
+      <details id="removed" class="card" hidden><summary></summary><ul></ul></details>
+    </section>
+
+    <details id="details" class="card log" hidden>
+      <summary>Technical details</summary>
+      <pre id="log" tabindex="0"></pre>
+    </details>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

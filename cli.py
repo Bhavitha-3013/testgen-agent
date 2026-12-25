@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Drafting a one-shot test file for {len(modules)} module(s)...")
                 draft = draft_tests(provider, toolbox, tracker, modules)
                 tracker.meta["draft"] = {"files": draft.files, "tests_written": draft.tests_written,
-                                         "tests_kept": draft.tests_kept}
+                                         "tests_kept": draft.tests_kept, "removed": draft.removed}
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
                                batch_size=args.batch_size or provider.batch_size or DEFAULT_BATCH_SIZE,
