@@ -169,6 +169,7 @@ def test_folder_is_copied_without_private_files_and_only_new_tests_are_shown(ser
     assert call("POST", "/api/run", body)[0] == 200
     job = wait_for(call)
     assert [t["file"] for t in job["result"]["tests"]] == ["tests/test_new.py"]
+    assert job["result"]["had_tests"]
     names = {p.name for p in (tmp_path / "runs").rglob("*") if p.is_file()}
     assert "cart.py" in names and ".env" not in names
 

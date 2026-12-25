@@ -345,10 +345,12 @@ function finish(job) {
   const r = job.result, count = r.kept;
   show("result");
   const title = job.state === "stopped" ? "Stopped" : job.state === "empty" ? "No tests this time"
-    : r.checked ? `${count} test${count === 1 ? "" : "s"} ready to use` : "Tests written, not fully checked";
+    : r.checked ? `${count} test${count === 1 ? "" : "s"} written for ${job.title}` : "Tests written, not fully checked";
   $("result-title").textContent = title;
   document.title = `${title} - TestPilot`;
-  let sub = r.checked && r.final ? `Final check of ${job.title} in ${setup && setup.sandbox === "local" ? "Python" : "Docker"}: ${r.final.replace(/, coverage.*/, "")}.` : "";
+  const files = r.tests.length, passed = Number((r.final || "").match(/^(\d+) passed/)?.[1] || 0);
+  let sub = !r.checked || !files ? ""
+    : `Your result is ${files === 1 ? `the test file ${r.tests[0].file}` : `${files} test files`}. Keep ${files === 1 ? "it" : "them"} with your code and run ${files === 1 ? "it" : "them"} after every change: if a change breaks something, a test fails and shows you where.`;
   if (job.state === "stopped") {
     sub = r.tests.length ? "These tests were written before you stopped. They weren't checked, so some may fail."
       : "No tests had been written yet.";
@@ -382,7 +384,7 @@ function finish(job) {
   }
 
   const figures = [["Time", clock(job.seconds)]];
-  if (r.checked) figures.unshift(["Tests kept", count], ["Thrown away", r.removed.length]);
+  if (r.checked) figures.unshift(["Tests kept", count], ["Checks passed", passed], ["Thrown away", r.removed.length]);
   if (job.progress.tokens) figures.push(["Tokens used", job.progress.tokens.toLocaleString("en")]);
   $("figures").replaceChildren(...figures.map(([label, value]) => {
     const box = el("div");
@@ -390,8 +392,15 @@ function finish(job) {
     return box;
   }));
 
-  $("take").hidden = $("saved").hidden = !r.tests.length;
-  $("saved").replaceChildren("Also saved in ", el("code", r.folder));
+  $("checks").hidden = !r.checked || passed <= count;
+  $("checks").textContent = r.had_tests ? "Checks passed includes the tests this folder already had."
+    : `${count} tests make ${passed} checks because some tests run several times with different values.`;
+
+  $("take").hidden = $("saved").hidden = $("tests-title").hidden = !files;
+  $("download").textContent = files === 1 ? "Download the test file" : `Download ${files} test files`;
+  $("tests-title").textContent = files === 1 ? "Your test file" : "Your test files";
+  $("saved").replaceChildren("To run them yourself, unzip the download into the folder with your code and run ",
+    el("code", "python -m pytest"), " there. A copy is also saved in ", el("code", r.folder));
   $("tests").replaceChildren(...r.tests.map(({ file, content }) => {
     const card = el("article", undefined, "file"), head = el("header"), copy = el("button", "Copy", "btn");
     copy.type = "button";
@@ -415,7 +424,7 @@ function finish(job) {
     `Why ${r.removed.length} test${r.removed.length === 1 ? " was" : "s were"} thrown away`;
   $("removed").querySelector("ul").replaceChildren(...r.removed.map(({ test, why }) => {
     const li = el("li");
-    const reason = why === "still failing at the end" ? "It failed when it was run" : why[0].toUpperCase() + why.slice(1);
+    const reason = why === "still failing at the end" ? "It failed when it was run" : why === "no assertions" ? "It ran the code but checked nothing" : why[0].toUpperCase() + why.slice(1);
     li.append(el("code", test.split("::").pop()), el("span", reason));
     return li;
   }));
@@ -462,6 +471,7 @@ $("stop").addEventListener("click", async () => {
   $("stop").textContent = "Stopping...";
   try { await api("/api/stop", {}); } catch { stopping = false; }
 });
+$("see").addEventListener("click", () => $("tests-title").scrollIntoView({ block: "start" }));
 $("again").addEventListener("click", () => {
   show("input");
   document.title = "TestPilot";

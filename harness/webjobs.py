@@ -301,6 +301,7 @@ class Job:
             "coverage_after": curation.get("coverage_after"),
             "final": curation.get("final"),
             "coverage": meta.get("coverage", {}),  # file -> percent, missing and executed lines
+            "had_tests": bool(self._before),  # then "final" counts those tests too
             "folder": str(self.repo / "tests"),
         }
 

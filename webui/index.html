@@ -119,16 +119,18 @@
         </div>
         <p id="result-sub" class="lead"></p>
         <ul id="notes" class="notes" hidden></ul>
+        <div class="row" id="take" hidden>
+          <a class="btn primary" href="/api/tests.zip" id="download"></a>
+          <button type="button" class="btn quiet" id="see">See the code</button>
+        </div>
         <div id="coverage" class="coverage" hidden>
           <p class="big"><b id="num-after"></b><span>of your code's lines<br>run during the tests</span></p>
           <div class="meter" id="meter" role="img"><i id="bar-after"></i><i id="bar-before"></i></div>
           <p class="dim" id="num-before"></p>
         </div>
         <dl class="figures" id="figures"></dl>
-        <div class="row" id="take" hidden>
-          <a class="btn primary" href="/api/tests.zip">Download tests</a>
-          <p class="dim">Unzip into your project folder, then run <code>python -m pytest</code> there.</p>
-        </div>
+        <p class="dim" id="checks" hidden></p>
+        <h2 id="tests-title" class="section" hidden></h2>
         <div id="tests"></div>
         <details id="removed" hidden><summary></summary><ul></ul></details>
         <p class="dim" id="saved" hidden></p>
@@ -136,6 +138,7 @@
 
       <details id="details" hidden>
         <summary>Full log</summary>
+        <p class="dim">Only for finding out what went wrong. You don't need it to use the tests.</p>
         <pre id="log" tabindex="0"></pre>
       </details>
     </section>
