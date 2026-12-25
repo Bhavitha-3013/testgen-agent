@@ -11,7 +11,7 @@ window.TestPilotOnline = (() => {
 
   // The key stays in this tab: sessionStorage is emptied when the tab closes.
   const saved = () => { try { return JSON.parse(sessionStorage.getItem("testpilot-key")) || {}; } catch { return {}; } };
-  const provider = () => (PROVIDERS[saved().provider] ? saved().provider : "gemini");
+  const provider = () => (PROVIDERS[saved().provider] ? saved().provider : "groq");
   function saveKey(name, key) {
     key = key.trim();
     if (!key) throw new Error("Paste your key first.");
