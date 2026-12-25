@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>TestPilot: an agent that writes Python unit tests that catch bugs</title>
+  <meta name="description" content="TestPilot is a hand-built AI agent that writes pytest tests for Python code, runs them in a locked-down Docker sandbox and keeps only tests that pass and add value. It caught 70% of injected bugs vs 63% for a one-shot baseline.">
+  <meta property="og:title" content="TestPilot: an agent that writes Python unit tests">
+  <meta property="og:description" content="Hand-built agent loop, Docker sandbox, measured with mutation testing on real open-source repos.">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="top">
+    <div class="wrap">
+      <a class="logo" href="index.html" aria-label="TestPilot home"><img src="favicon.svg" alt="" width="30" height="30">TestPilot</a>
+      <button class="menu-btn" aria-expanded="false" aria-controls="nav">Menu</button>
+      <nav class="nav" id="nav" aria-label="Main">
+        <a href="#results">Results</a>
+        <a href="#how">How it works</a>
+        <a href="#limits">Limits</a>
+        <a href="#start">Get started</a>
+        <a href="https://github.com/Bhavitha-3013/testgen-agent">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <div class="hero">
+      <div class="wrap">
+        <h1>An AI agent that writes Python unit tests that actually catch bugs</h1>
+        <p class="lead">TestPilot reads a Python project, writes pytest tests, runs them in a locked-down
+          Docker sandbox and keeps only the tests that pass and add value. The agent loop is written by hand,
+          with no LangChain or CrewAI, and every run is measured with mutation testing.</p>
+        <div class="stats">
+          <div class="stat"><b>70%</b><span>of injected bugs caught, vs 63% for a one-shot baseline</span></div>
+          <div class="stat"><b>100%</b><span>of TestPilot's tests pass, vs 83% for the baseline</span></div>
+          <div class="stat"><b>₹0</b><span>to run the evaluation, on Groq's free tier</span></div>
+        </div>
+        <div class="buttons">
+          <a class="btn primary" href="#results">See the results</a>
+          <a class="btn ghost" href="https://github.com/Bhavitha-3013/testgen-agent">View the code</a>
+        </div>
+      </div>
+    </div>
+
+    <section id="results">
+      <div class="wrap">
+        <h2>Results on three real open-source projects</h2>
+        <p class="sub">Each project's own tests were removed, then TestPilot and a one-shot baseline
+          (one LLM call per file) wrote tests from scratch with the same model, <code>openai/gpt-oss-120b</code>
+          on Groq. Mutation score is the share of small injected bugs that make at least one test fail.</p>
+
+        <div class="bars" role="img" aria-label="Mutation score per repo. inflection: baseline 58%, TestPilot 58%. tinydb: baseline 71%, TestPilot 82%. semver: baseline 60%, TestPilot 68%.">
+          <div class="repo">
+            <h3>inflection</h3>
+            <div class="bar"><span>Baseline</span><div class="track"><div class="fill" style="width:58%"></div></div><span class="num">58%</span></div>
+            <div class="bar"><span>TestPilot</span><div class="track"><div class="fill tp" style="width:58%"></div></div><span class="num">58%</span></div>
+          </div>
+          <div class="repo">
+            <h3>tinydb</h3>
+            <div class="bar"><span>Baseline</span><div class="track"><div class="fill" style="width:71%"></div></div><span class="num">71%</span></div>
+            <div class="bar"><span>TestPilot</span><div class="track"><div class="fill tp" style="width:82%"></div></div><span class="num">82%</span></div>
+          </div>
+          <div class="repo">
+            <h3>semver</h3>
+            <div class="bar"><span>Baseline</span><div class="track"><div class="fill" style="width:60%"></div></div><span class="num">60%</span></div>
+            <div class="bar"><span>TestPilot</span><div class="track"><div class="fill tp" style="width:68%"></div></div><span class="num">68%</span></div>
+          </div>
+        </div>
+
+        <div class="table-scroll">
+          <table>
+            <thead>
+              <tr><th>Repo</th><th>Method</th><th>Mutation score</th><th>Coverage</th><th>Tests</th><th>Pass rate</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>inflection</td><td>Baseline</td><td>58% (247/425)</td><td>99%</td><td>10</td><td>90%</td></tr>
+              <tr><td>inflection</td><td>TestPilot</td><td>58% (248/425)</td><td>99%</td><td>79</td><td>100%</td></tr>
+              <tr><td>tinydb</td><td>Baseline</td><td>71% (45/63)</td><td>86%</td><td>78</td><td>80%</td></tr>
+              <tr><td>tinydb</td><td>TestPilot</td><td>82% (52/63)</td><td>83%</td><td>90</td><td>100%</td></tr>
+              <tr><td>semver</td><td>Baseline</td><td>60% (391/647)</td><td>92%</td><td>49</td><td>80%</td></tr>
+              <tr><td>semver</td><td>TestPilot</td><td>68% (443/647)</td><td>87%</td><td>58</td><td>100%</td></tr>
+              <tr class="avg"><td>Average</td><td>Baseline</td><td>63%</td><td>92%</td><td>137 total</td><td>83%</td></tr>
+              <tr class="avg"><td>Average</td><td>TestPilot</td><td>70%</td><td>90%</td><td>227 total</td><td>100%</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="note">One run per repo, December 2026. Coverage and mutation score are measured on the
+          selected modules only.</p>
+      </div>
+    </section>
+
+    <section id="how" class="alt">
+      <div class="wrap">
+        <h2>How it works</h2>
+        <p class="sub">A small, readable pipeline. The model only ever gets four tools, and it can never
+          change the code under test.</p>
+        <ol class="steps">
+          <li><h3>Draft</h3><p>One call per module writes a complete test file. Failing tests and tests that can't catch bugs are deleted.</p></li>
+          <li><h3>Find gaps</h3><p>Coverage plus Python's <code>ast</code> module show which functions are still untested.</p></li>
+          <li><h3>Fill gaps</h3><p>The agent gets just the code it needs for a few functions at a time, writes tests and runs them until they pass.</p></li>
+          <li><h3>Hunt mutants</h3><p>Bugs that mutmut injected and no test caught are shown to the agent, which writes tests aimed at them.</p></li>
+          <li><h3>Clean up</h3><p>Only tests that pass and add coverage are kept. A final run confirms nothing fails.</p></li>
+        </ol>
+      </div>
+    </section>
+
+    <section>
+      <div class="wrap cols">
+        <div>
+          <h2>Safe by design</h2>
+          <ul>
+            <li>Tests run in Docker with a read-only copy of the code, no network, and CPU, memory and time limits.</li>
+            <li>The agent can only write files named <code>tests/**/test_*.py</code>.</li>
+            <li>Every step, token and rupee is logged to a JSON file you can replay.</li>
+          </ul>
+        </div>
+        <div>
+          <h2>Runs on free models</h2>
+          <ul>
+            <li>Works with Groq's free tier: requests are paced and split to fit its per-minute limits.</li>
+            <li>Works offline with Ollama on a laptop, and with Claude, OpenAI and Gemini.</li>
+            <li>One small provider interface, so a new model is one file.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="limits" class="alt">
+      <div class="wrap">
+        <h2>Limits, honestly</h2>
+        <p class="sub">What the numbers above do and don't show.</p>
+        <div class="cols">
+          <ul>
+            <li>On inflection, TestPilot and the baseline tied.</li>
+            <li>Average coverage is slightly lower for TestPilot (90% vs 92%), because its clean-up deletes tests that fail or add nothing.</li>
+            <li>Each result is from a single run, and the one-shot baseline varies a lot between runs.</li>
+          </ul>
+          <ul>
+            <li>The three repos were run on slightly different versions of TestPilot while bugs were being fixed.</li>
+            <li>The mutant-hunting step is kept away from the scored modules, so it did not raise these numbers.</li>
+            <li>Only pure-Python projects were tested so far.</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <section id="start">
+      <div class="wrap">
+        <h2>Get started</h2>
+        <p class="sub">Needs Python 3.12 (what it was built on) and Docker Desktop. The first command needs no API key.</p>
+<pre><code>git clone https://github.com/Bhavitha-3013/testgen-agent
+cd testgen-agent
+pip install -r requirements.txt
+
+# offline demo, no API key
+python cli.py examples/practice_repo --provider scripted
+
+# free: put GROQ_API_KEY=... in .env, then
+python cli.py examples/practice_repo --provider groq</code></pre>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      <span>© <span class="year">2026</span> TestPilot by <a href="https://github.com/Bhavitha-3013">Bhavitha</a></span>
+      <nav aria-label="Footer">
+        <a href="#results">Results</a>
+        <a href="#how">How it works</a>
+        <a href="https://github.com/Bhavitha-3013/testgen-agent">GitHub</a>
+      </nav>
+    </div>
+  </footer>
+  <script src="menu.js"></script>
+</body>
+</html>
