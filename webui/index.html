@@ -5,103 +5,140 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TestPilot</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
-<body>
-  <header class="top">
-    <div class="wrap">
-      <span class="logo"><img src="favicon.svg" alt="" width="30" height="30">TestPilot</span>
-      <span class="where">Running on this computer</span>
-    </div>
+<body data-view="input">
+  <header>
+    <span class="logo"><img src="favicon.svg" alt="" width="28" height="28">TestPilot</span>
+    <ul class="ready" id="ready" aria-label="Setup"></ul>
   </header>
+  <p id="lost" class="alert" role="alert" hidden>This page lost contact with TestPilot. Check that the
+    PowerShell window is still open. If you closed it, run <code>python web.py</code> again.</p>
 
-  <main class="wrap">
-    <p id="lost" class="alert" role="alert" hidden>This page lost contact with TestPilot. Check that the
-      PowerShell window is still open. If you closed it, run <code>python web.py</code> again.</p>
-
-    <section id="setup" class="card setup" hidden aria-labelledby="setup-title">
-      <h2 id="setup-title">Finish setting up</h2>
-      <ol id="setup-steps"></ol>
-      <button type="button" class="btn quiet" id="recheck">Check again</button>
-    </section>
-
-    <form id="input" novalidate>
-      <h1>Generate tests for your Python code</h1>
-      <div class="tabs" role="tablist" aria-label="Where is your code?">
-        <button type="button" role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste code</button>
-        <button type="button" role="tab" id="tab-folder" aria-controls="panel-folder" aria-selected="false" tabindex="-1">Choose a folder</button>
-      </div>
-
-      <div class="card panel" id="panel-paste" role="tabpanel" aria-labelledby="tab-paste">
-        <div class="row between">
-          <label for="code">Python code</label>
-          <button type="button" class="link" id="example">Use an example</button>
+  <main>
+    <!-- left: the code under test -->
+    <section class="code" aria-label="Your code">
+      <div class="bar" id="input-bar">
+        <div class="tabs" role="tablist" aria-label="Where is your code?">
+          <button type="button" role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste code</button>
+          <button type="button" role="tab" id="tab-folder" aria-controls="panel-folder" aria-selected="false" tabindex="-1">Open a folder</button>
         </div>
-        <textarea id="code" rows="14" spellcheck="false" autocapitalize="off" autocomplete="off"
-          placeholder="def add(a, b):&#10;    return a + b"></textarea>
-        <label for="name">File name</label>
-        <input id="name" type="text" value="my_code.py" spellcheck="false" autocomplete="off" aria-describedby="name-help">
-        <p class="help" id="name-help">The tests will import your code by this name.</p>
+        <label class="name" id="name-box">File name
+          <input id="name" type="text" value="my_code.py" spellcheck="false" autocomplete="off" maxlength="80"></label>
+      </div>
+      <div class="bar files" id="files" role="group" aria-label="Files" hidden></div>
+
+      <div id="panel-paste" class="scroll" role="tabpanel" aria-labelledby="tab-paste">
+        <div class="editor">
+          <pre id="numbers" aria-hidden="true"></pre>
+          <div class="stack">
+            <pre id="paint" aria-hidden="true"></pre>
+            <textarea id="code" aria-label="Python code" spellcheck="false" autocapitalize="off" autocomplete="off"
+              autocorrect="off" wrap="off" placeholder="Paste your Python code here"></textarea>
+          </div>
+        </div>
+      </div>
+      <div class="foot" id="paste-foot">
+        <span id="size-info"></span>
+        <button type="button" class="link" id="example">Load the example</button>
+        <button type="button" class="link" id="clear">Clear</button>
       </div>
 
-      <div class="card panel" id="panel-folder" role="tabpanel" aria-labelledby="tab-folder" hidden>
+      <div id="panel-folder" class="scroll folder" role="tabpanel" aria-labelledby="tab-folder" hidden>
         <input id="folder" type="file" webkitdirectory multiple class="sr" tabindex="-1" aria-hidden="true">
-        <button type="button" class="btn quiet" id="pick">Choose folder</button>
-        <p id="picked" class="picked" role="status">No folder chosen yet.</p>
-        <p class="help">Your browser may ask if you want to "upload" the files. They are only copied to
-          TestPilot's own folder on this computer. Your original folder is never changed.</p>
+        <div class="pick">
+          <svg viewBox="0 0 120 90" width="120" height="90" aria-hidden="true">
+            <path d="M8 18a8 8 0 0 1 8-8h26l10 12h52a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="#3b5bff"/>
+            <path d="M8 38h104v36a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="#6f87ff"/>
+            <path d="M46 60l10 10 19-21" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+          <p id="picked" role="status">Choose the folder that holds your Python code</p>
+          <button type="button" class="btn light" id="pick">Choose folder</button>
+          <p class="dim">Your browser may ask to "upload" the files. They are only copied to TestPilot's own
+            folder on this computer, and your original folder is never changed.</p>
+        </div>
+        <ul id="tree" class="tree"></ul>
       </div>
 
-      <div class="row actions">
-        <button type="submit" class="btn primary" id="go">Generate tests</button>
-        <label class="size" for="size">Stop after
-          <select id="size">
-            <option value="small">30,000 tokens (quick)</option>
-            <option value="normal" selected>90,000 tokens (normal)</option>
-            <option value="large">180,000 tokens (big projects)</option>
-          </select>
-        </label>
-      </div>
-      <p id="error" class="alert" role="alert" hidden></p>
-      <p class="help" id="privacy"></p>
-      <p class="help">Just want to see how it works?
-        <button type="button" class="link" id="demo">Play the demo</button>. It replays saved AI answers on a
-        small calculator, so it needs Docker but no key.</p>
-    </form>
-
-    <section id="run" class="card" hidden aria-labelledby="run-title">
-      <div class="row between">
-        <h1 id="run-title"></h1>
-        <button type="button" class="btn quiet" id="stop">Stop</button>
-      </div>
-      <p class="clock"><span class="pulse" aria-hidden="true"></span><span id="clock">0:00</span></p>
-      <p id="doing" class="doing" role="status"></p>
-      <p id="wait" class="wait" hidden></p>
-      <ol id="stages" class="stages"></ol>
-      <p id="counts" class="help"></p>
-      <p class="help" id="patience">You can use other tabs while this runs. Keep the PowerShell window open.</p>
+      <div id="viewer" class="scroll" tabindex="0" aria-label="Code under test" hidden></div>
+      <p class="foot key" id="key" hidden><span class="k hit"></span>Runs during the tests
+        <span class="k miss"></span>Not tested yet</p>
     </section>
 
-    <section id="result" hidden aria-labelledby="result-title">
-      <div class="row between">
-        <h1 id="result-title" tabindex="-1"></h1>
-        <button type="button" class="btn quiet" id="again">Test something else</button>
-      </div>
-      <p id="result-sub" class="sub"></p>
-      <ul id="notes" class="notes" hidden></ul>
-      <div id="coverage" class="card coverage" hidden>
-        <div class="bar"><span>Before</span><div class="track"><div class="fill" id="bar-before"></div></div><b id="num-before"></b></div>
-        <div class="bar"><span>After</span><div class="track"><div class="fill now" id="bar-after"></div></div><b id="num-after"></b></div>
-        <p class="help">Share of your code's lines that run during the tests.</p>
-      </div>
-      <div id="tests"></div>
-      <details id="removed" class="card" hidden><summary></summary><ul></ul></details>
-    </section>
+    <!-- right: what TestPilot does with it -->
+    <section class="work" aria-label="Tests">
+      <section id="setup" class="setup" hidden aria-labelledby="setup-title">
+        <h2 id="setup-title">Finish setting up</h2>
+        <ol id="setup-steps"></ol>
+        <button type="button" class="btn quiet" id="recheck">Check again</button>
+      </section>
 
-    <details id="details" class="card log" hidden>
-      <summary>Technical details</summary>
-      <pre id="log" tabindex="0"></pre>
-    </details>
+      <form id="input" novalidate>
+        <h1>Get tests that catch bugs</h1>
+        <p class="lead">TestPilot writes pytest tests for the code on this screen, runs every one in Docker,
+          and deletes the ones that fail.</p>
+        <fieldset class="sizes">
+          <legend>How far should it go?</legend>
+          <label><input type="radio" name="size" value="small"><b>Quick</b><span>30,000 tokens</span></label>
+          <label><input type="radio" name="size" value="normal" checked><b>Normal</b><span>90,000 tokens</span></label>
+          <label><input type="radio" name="size" value="large"><b>Deep</b><span>180,000 tokens</span></label>
+        </fieldset>
+        <div class="row">
+          <button type="submit" class="btn primary" id="go">Generate tests</button>
+          <button type="button" class="btn quiet" id="demo">Play the demo</button>
+        </div>
+        <p id="error" class="alert" role="alert" hidden></p>
+        <p class="dim" id="privacy"></p>
+      </form>
+
+      <section id="run" hidden aria-labelledby="run-title">
+        <div class="row between">
+          <h1 id="run-title"></h1>
+          <button type="button" class="btn quiet" id="stop">Stop</button>
+        </div>
+        <dl class="figures live">
+          <div><dt>Time</dt><dd id="clock">0:00</dd></div>
+          <div><dt>Functions started</dt><dd id="functions">0</dd></div>
+          <div><dt>Tokens used</dt><dd id="tokens">0</dd></div>
+        </dl>
+        <p id="wait" class="wait" hidden></p>
+      </section>
+
+      <ol id="line" class="line">
+        <li data-stage="draft"><h2>Draft</h2><p>Ask the AI for a full set of tests, then run them.</p><ul class="events"></ul></li>
+        <li data-stage="gaps"><h2>Fill the gaps</h2><p>Find lines no test runs, and write tests for exactly those.</p><ul class="events"></ul></li>
+        <li data-stage="clean"><h2>Clean up</h2><p>Delete tests that fail or check nothing. Run the rest once more.</p><ul class="events"></ul></li>
+      </ol>
+      <p class="dim" id="patience" hidden>You can use other tabs while this runs. Keep the PowerShell window open.</p>
+
+      <section id="result" hidden aria-labelledby="result-title">
+        <div class="row between">
+          <h1 id="result-title" tabindex="-1"></h1>
+          <button type="button" class="btn quiet" id="again">Test other code</button>
+        </div>
+        <p id="result-sub" class="lead"></p>
+        <ul id="notes" class="notes" hidden></ul>
+        <div id="coverage" class="coverage" hidden>
+          <p class="big"><b id="num-after"></b><span>of your code's lines<br>run during the tests</span></p>
+          <div class="meter" id="meter" role="img"><i id="bar-after"></i><i id="bar-before"></i></div>
+          <p class="dim" id="num-before"></p>
+        </div>
+        <dl class="figures" id="figures"></dl>
+        <div class="row" id="take" hidden>
+          <a class="btn primary" href="/api/tests.zip">Download tests</a>
+          <p class="dim">Unzip into your project folder, then run <code>python -m pytest</code> there.</p>
+        </div>
+        <div id="tests"></div>
+        <details id="removed" hidden><summary></summary><ul></ul></details>
+        <p class="dim" id="saved" hidden></p>
+      </section>
+
+      <details id="details" hidden>
+        <summary>Full log</summary>
+        <pre id="log" tabindex="0"></pre>
+      </details>
+    </section>
   </main>
   <script src="app.js"></script>
 </body>

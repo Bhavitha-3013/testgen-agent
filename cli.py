@@ -194,6 +194,10 @@ def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool,
             "rejected_at_write": toolbox.rejected_tests,
             "final": curation.final_report.summary() if curation.final_report else None,
         }
+        if curation.final_report:  # the web page colours each line with this
+            tracker.meta["coverage"] = {
+                f.path: {"percent": f.percent, "missing": f.missing_lines, "executed": f.executed_lines}
+                for f in curation.final_report.files}
         for test, reason in curation.removed:
             print(f"  removed {test}  ({reason})")
         print(f"  kept {len(curation.kept)} new tests")

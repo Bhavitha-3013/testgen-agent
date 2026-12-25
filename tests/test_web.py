@@ -13,7 +13,7 @@ import zipfile
 import pytest
 
 import web
-from harness import env
+from harness import env, webjobs
 from harness.webjobs import (InputError, Progress, check_code, check_module_name, clean_path,
                              save_project)
 
@@ -74,6 +74,8 @@ def test_progress_follows_the_cli_output():
     state = p.as_dict()
     assert (state["stage"], state["waiting_seconds"], state["functions_started"]) == ("gaps", 0, 2)
     assert state["doing"] == "Writing tests for total, Cart.add in cart.py"
+    assert state["current"] == {"file": "cart.py", "functions": ["total", "Cart.add"]}
+    assert state["events"][-1] == {"stage": "gaps", "text": state["doing"]}
     p.feed("Checking which tests to keep (must pass AND add coverage)...")
     assert p.stage == "clean"
 
@@ -137,18 +139,23 @@ def fake_cli(tmp_path, code):
     return [sys.executable, str(path)]
 
 
-def test_demo_runs_end_to_end(serve):
+def test_demo_runs_end_to_end(serve, monkeypatch):
+    monkeypatch.setattr(webjobs, "DEMO_DELAY", "0")
     call = serve()
     assert b"Generate tests" in call("GET", "/")[1]
     assert call("GET", "/api/job") == (200, None)
     assert call("POST", "/api/run", {"mode": "demo"})[0] == 200
     job = wait_for(call)
     result = job["result"]
-    assert job["state"] == "done" and result["checked"] and result["kept"] == 4
-    assert result["coverage_before"] == 0 and result["coverage_after"] > 0
-    assert [t["file"] for t in result["tests"]] == ["tests/test_calculator_divide.py"]
+    assert job["state"] == "done" and result["checked"] and result["kept"] == 9
+    assert result["coverage_before"] == 0 and result["coverage_after"] == 100
+    assert result["coverage"]["shipping.py"]["missing"] == []
+    assert {r["test"].split("::")[1] for r in result["removed"]} == {
+        "test_medium_parcel_price_is_rounded", "test_express_parcel"}
+    assert [s["file"] for s in call("GET", "/api/source")[1]] == ["shipping.py"]
+    assert [t["file"] for t in result["tests"]] == ["tests/test_shipping.py", "tests/test_shipping_draft.py"]
     status, data = call("GET", "/api/tests.zip")
-    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == ["tests/test_calculator_divide.py"]
+    assert zipfile.ZipFile(io.BytesIO(data)).namelist() == ["tests/test_shipping.py", "tests/test_shipping_draft.py"]
 
 
 def test_folder_is_copied_without_private_files_and_only_new_tests_are_shown(serve, tmp_path):

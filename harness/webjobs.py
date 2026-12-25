@@ -24,12 +24,13 @@ from harness.sandbox import JOB_LABEL
 from harness.workspace import ALWAYS_SKIP
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEMO_REPO = PROJECT_ROOT / "examples" / "practice_repo"
-DEMO_TARGET = "calculator.py:divide"
+DEMO_REPO = PROJECT_ROOT / "examples" / "shipping"
+DEMO_DELAY = "2.5"  # seconds per prepared answer, so people can follow the steps
 
 MAX_FILES = 2_000
 MAX_TOTAL_BYTES = 20_000_000
 MAX_LOG_LINES = 5_000
+MAX_SOURCE_CHARS = 1_000_000  # how much code the page shows
 SECRET_SUFFIXES = {".pem", ".key", ".pfx", ".p12"}
 # names Windows treats as devices, whatever the extension
 WINDOWS_RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
@@ -113,8 +114,7 @@ def save_project(files: dict[str, bytes], dest: Path) -> None:
 
 
 # ---- progress ------------------------------------------------------------------------------
-STAGES = {"draft": "Write a first draft", "gaps": "Fill the gaps", "clean": "Keep only good tests"}
-
+# Stages, as the page names them: "draft", then "gaps", then "clean".
 # (pattern in cli.py's or an API's error text, what to tell the person)
 KNOWN_ERRORS = [
     (r"daily limit for \w+ model", "The free daily limit is used up. Try again tomorrow."),
@@ -135,22 +135,28 @@ KNOWN_ERRORS = [
 class Progress:
     """Reads cli.py's output line by line and keeps a short, plain description of what's happening."""
 
-    def __init__(self, demo: bool = False) -> None:
-        self.stages = [s for s in STAGES if not (demo and s == "draft")]
-        self.stage = self.stages[0]
+    def __init__(self) -> None:
+        self.stage = "draft"
         self.doing = "Getting ready"
+        self.events: list[dict] = []  # {"stage", "text"}: one line for each thing that happened
+        self.current: dict | None = None  # the functions being tested now, to highlight them
         self.waiting_until: float | None = None
         self.functions_total = 0
         self.functions_started = 0
         self.tokens = 0
         self.notes: list[str] = []
-        self.demo = demo
 
     def note(self, text: str) -> None:
         if text not in self.notes:
             self.notes.append(text)
 
     def feed(self, line: str) -> None:
+        before = self.doing
+        self._feed(line)
+        if self.doing != before:
+            self.events.append({"stage": self.stage, "text": self.doing})
+
+    def _feed(self, line: str) -> None:
         text = line.strip()
         if m := re.search(r"\.\.\. .*waiting (\d+)s|Retrying request .* in ([\d.]+) seconds", text):
             self.waiting_until = time.time() + float(m.group(1) or m.group(2))
@@ -165,18 +171,22 @@ class Progress:
             self.doing = "Asking the AI for a first draft of the tests"
         elif m := re.match(r"draft (\S+) -> Wrote \S+ \((\d+) tests\)", text):
             self.doing = f"Got {m.group(2)} draft tests for {m.group(1)}"
+        elif m := re.match(r"Draft: (\d+) of (\d+) tests pass", text):
+            self.doing = f"Ran the draft: {m.group(1)} of {m.group(2)} tests pass, the rest are deleted"
         elif text.startswith("Baseline:"):
             self.stage, self.doing = "gaps", "Looking for code that no test runs yet"
         elif m := re.match(r"Found (\d+) functions with untested", text):
             self.functions_total = int(m.group(1))
         elif m := re.match(r"=== (\S+) \(\d+/\d+\): (.+)", text):
             self.functions_started += len(m.group(2).split(", "))
+            self.current = {"file": m.group(1), "functions": m.group(2).split(", ")}
             self.doing = f"Writing tests for {m.group(2)} in {m.group(1)}"
         elif text.startswith("→ run_tests"):
             self.doing = "Running the new tests"
         elif text.startswith("✓ Result:"):
             self.doing = "Reading the test results: " + text.removeprefix("✓ Result:").split("(exit_code")[0].strip()
         elif text.startswith("Checking which tests to keep"):
+            self.current = None
             self.stage, self.doing = "clean", "Running everything again and removing tests that fail"
         elif re.match(r"Stopping( drafts)?: reached the budget|Run budget:", text):
             self.note("It reached the size limit you chose, so some code may still be untested. "
@@ -192,9 +202,8 @@ class Progress:
 
     def as_dict(self) -> dict:
         return {
-            "stages": [{"id": s, "label": "Write and run tests" if self.demo and s == "gaps" else STAGES[s]}
-                       for s in self.stages],
-            "stage": self.stage, "doing": self.doing, "tokens": self.tokens,
+            "stage": self.stage, "doing": self.doing, "events": self.events[-60:],
+            "current": self.current, "tokens": self.tokens,
             "waiting_seconds": max(0, round(self.waiting_until - time.time())) if self.waiting_until else 0,
             "functions_total": self.functions_total,
             "functions_started": min(self.functions_started, self.functions_total),
@@ -204,6 +213,18 @@ class Progress:
 # ---- the run -------------------------------------------------------------------------------
 def test_files(root: Path) -> set[str]:
     return {p.relative_to(root).as_posix() for p in (root / "tests").rglob("test_*.py")}
+
+
+def read_sources(root: Path) -> list[dict]:
+    """The code under test, to show next to the run."""
+    out, size = [], 0
+    for rel in source_files(root):
+        text = (root / rel).read_text(encoding="utf-8", errors="replace")
+        size += len(text)
+        if size > MAX_SOURCE_CHARS:
+            break
+        out.append({"file": rel, "content": text})
+    return out
 
 
 test_files.__test__ = False  # not a pytest test
@@ -219,13 +240,15 @@ class Job:
         self.state = "running"  # running | done | empty | stopped
         self.result: dict | None = None
         self.log: list[str] = []
-        self.progress = Progress(demo)
+        self.progress = Progress()
         self.started = time.time()
         self.finished: float | None = None
         self._stop = False
         self._before = test_files(repo)
+        self.sources = read_sources(repo)
         self._lock = threading.Lock()
-        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", TESTPILOT_JOB=self.id)
+        env = dict(os.environ, PYTHONUNBUFFERED="1", PYTHONIOENCODING="utf-8", TESTPILOT_JOB=self.id,
+                   TESTPILOT_DEMO_DELAY=DEMO_DELAY)
         cmd = [*(cli or [sys.executable, str(PROJECT_ROOT / "cli.py")]), str(repo), *cli_args,
                "--log-dir", str(folder / "log"), "--no-color"]
         group = ({"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP} if os.name == "nt"
@@ -277,6 +300,7 @@ class Job:
             "coverage_before": curation.get("coverage_before"),
             "coverage_after": curation.get("coverage_after"),
             "final": curation.get("final"),
+            "coverage": meta.get("coverage", {}),  # file -> percent, missing and executed lines
             "folder": str(self.repo / "tests"),
         }
 

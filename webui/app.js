@@ -7,25 +7,37 @@ const el = (tag, text, cls) => {
   return node;
 };
 
-const EXAMPLE = `def shipping_cost(weight_kg, express=False):
-    """Price in rupees for sending a parcel."""
-    if weight_kg <= 0:
-        raise ValueError("weight must be positive")
-    if weight_kg <= 1:
-        cost = 50
-    elif weight_kg <= 5:
-        cost = 50 + (weight_kg - 1) * 20
-    else:
-        cost = 130 + (weight_kg - 5) * 15
-    return cost * 2 if express else cost
+// ---- Python colours
+const TOKENS = new RegExp([
+  /(?<com>#[^\n]*)/, /(?<str>(?:\b[rbfuRBFU]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?))/,
+  /(?<=\b(?:def|class)\s+)(?<def>\w+)/,
+  /(?<key>\b(?:False|None|True|and|as|assert|async|await|break|class|continue|def|del|elif|else|except|finally|for|from|global|if|import|in|is|lambda|nonlocal|not|or|pass|raise|return|try|while|with|yield)\b)/,
+  /(?<num>\b\d[\d_]*(?:\.\d+)?\b)/,
+].map((r) => r.source).join("|"), "g");
 
-
-def format_price(rupees):
-    """1234.5 -> 'Rs 1,234.50'"""
-    if rupees < 0:
-        return "-" + format_price(-rupees)
-    return f"Rs {rupees:,.2f}"
-`;
+// One array of text/span nodes per line, so lines can be marked one by one.
+function colourLines(code) {
+  const lines = [[]];
+  const add = (text, kind) => text.split("\n").forEach((part, i) => {
+    if (i) lines.push([]);
+    if (part) lines[lines.length - 1].push(kind ? el("span", part, "t-" + kind) : document.createTextNode(part));
+  });
+  let last = 0;
+  if (code.length < 200000) {  // plain text beyond that, to keep typing fast
+    for (const m of code.matchAll(TOKENS)) {
+      add(code.slice(last, m.index));
+      add(m[0], Object.keys(m.groups).find((k) => m.groups[k] !== undefined));
+      last = m.index + m[0].length;
+    }
+  }
+  add(code.slice(last));
+  return lines;
+}
+function colour(node, code) {
+  const out = document.createDocumentFragment();
+  colourLines(code).forEach((parts, i) => { if (i) out.append("\n"); out.append(...parts); });
+  node.replaceChildren(out);
+}
 
 // Same folders cli.py ignores. Names starting with "." (.env, .git, .venv) are left out too.
 const SKIP = new Set(["venv", "env", "__pycache__", "node_modules", "build", "dist", "htmlcov"]);
@@ -84,13 +96,18 @@ async function checkSetup() {
     link.href = setup.key_url; link.target = "_blank"; link.rel = "noopener";
     li.append(link);
   }
+  const provider = setup.provider[0].toUpperCase() + setup.provider.slice(1);
+  const chip = (ok, yes, no) => el("li", ok ? yes : no, ok ? "" : "no");
+  $("ready").replaceChildren(
+    chip(setup.docker_ok, setup.sandbox === "local" ? "No sandbox" : "Docker ready", "Docker is off"),
+    chip(setup.key_ok, `${provider} ready`, `${provider} key missing`));
   $("setup-steps").replaceChildren(...steps);
-  $("setup").hidden = steps.length === 0;
+  $("setup").hidden = !steps.length || document.body.dataset.view !== "input";
   $("go").disabled = steps.length > 0;
   $("demo").disabled = !setup.docker_ok || !setup.packages_ok;
   $("privacy").textContent = setup.provider === "ollama"
     ? "Your code stays on this computer."
-    : `Your Python code is sent to ${setup.provider[0].toUpperCase() + setup.provider.slice(1)} so the AI can write the tests. Don't use code that must stay private.`;
+    : `Your code is sent to ${provider} so the AI can write the tests, so don't use private code. The demo uses prepared answers and sends nothing.`;
 }
 
 // ---- input
@@ -102,6 +119,7 @@ function showTab(next, focus) {
     $("tab-" + name).tabIndex = on ? 0 : -1;
     $("panel-" + name).hidden = !on;
   }
+  $("name-box").hidden = $("paste-foot").hidden = next !== "paste";
   if (focus) $("tab-" + next).focus();
   showError("");
 }
@@ -120,6 +138,7 @@ function pickFolder(fileList) {
   const python = files.filter(({ path }) => path.endsWith(".py")).length;
   const bytes = files.reduce((sum, { file }) => sum + file.size, 0);
   folder = null;
+  $("tree").replaceChildren();
   if (!python) {
     $("picked").textContent = `${name}: there are no Python files in this folder.`;
   } else if (bytes > MAX_BYTES || files.length > MAX_FILES) {
@@ -127,6 +146,10 @@ function pickFolder(fileList) {
   } else {
     folder = { name, files };
     $("picked").textContent = `${name}: ${python} Python file${python === 1 ? "" : "s"}`;
+    const shown = files.filter(({ path }) => path.endsWith(".py"));
+    $("tree").append(...shown.slice(0, 200).map(({ path }) => el("li", path)));
+    if (shown.length > 200) $("tree").append(el("li", `and ${shown.length - 200} more`));
+    $("pick").textContent = "Choose another folder";
   }
   showError("");
 }
@@ -140,7 +163,7 @@ const toBase64 = (file) => new Promise((resolve, reject) => {
 
 async function start(kind) {
   showError("");
-  const body = { mode: kind, size: $("size").value };
+  const body = { mode: kind, size: document.querySelector("[name=size]:checked").value };
   $("go").disabled = $("demo").disabled = true;
   try {
     if (kind === "paste") {
@@ -151,13 +174,77 @@ async function start(kind) {
       body.files = await Promise.all(folder.files.map(async ({ file, path }) =>
         ({ path, data: file.size ? await toBase64(file) : "" })));
     }
-    follow(await api("/api/run", body));
+    await follow(await api("/api/run", body));
   } catch (error) {
     showError(error.message);
   } finally {
-    $("go").disabled = $("setup").hidden === false;
+    $("go").disabled = $("setup-steps").children.length > 0;
     $("demo").disabled = !(setup && setup.docker_ok && setup.packages_ok);
   }
+}
+
+// ---- the code on the left while a run is on screen
+let sources = [], shownFile = null, marks = {};
+
+function drawFiles(coverage) {
+  $("files").replaceChildren(...sources.map(({ file }) => {
+    const button = el("button", file);
+    button.type = "button";
+    button.dataset.file = file;
+    const c = coverage[file];
+    if (c) button.append(el("b", `${Math.round(c.percent)}%`, c.percent < 80 ? "low" : ""));
+    button.addEventListener("click", () => showFile(file));
+    return button;
+  }));
+}
+function showFile(file) {
+  const source = sources.find((s) => s.file === file);
+  if (!source) return;
+  if (shownFile !== file) {
+    shownFile = file;
+    $("viewer").replaceChildren(...colourLines(source.content.replace(/\n$/, "")).map((parts, i) => {
+      const line = el("div", undefined, "ln"), text = el("span");
+      text.append(...parts);
+      line.append(el("i", i + 1), text);
+      return line;
+    }));
+    $("viewer").scrollTop = 0;
+  }
+  for (const b of $("files").children) b.setAttribute("aria-pressed", String(b.dataset.file === file));
+  const mark = marks[file] || {};
+  [...$("viewer").children].forEach((line, i) => { line.className = "ln " + (mark[i + 1] || ""); });
+}
+// Lines of the functions being tested now ("add" or "Cart.add").
+function functionLines(code, names) {
+  const lines = code.split("\n"), out = {};
+  for (const name of names) {
+    let from = 0, to = lines.length;
+    for (const part of name.split(".")) {
+      const start = lines.findIndex((l, i) => i >= from && i < to && new RegExp(`^\\s*(async\\s+def|def|class)\\s+${part}\\b`).test(l));
+      if (start < 0) { from = to; break; }
+      const indent = lines[start].search(/\S/);
+      let end = start + 1;
+      while (end < to && (!lines[end].trim() || lines[end].search(/\S/) > indent || /^\s*\)/.test(lines[end]))) end++;
+      while (!lines[end - 1].trim()) end--;
+      [from, to] = [start, end];
+    }
+    for (let i = from; i < to; i++) out[i + 1] = "on";
+  }
+  return out;
+}
+let markedFor = "";
+function markCurrent(current) {
+  const key = JSON.stringify(current);
+  if (key === markedFor || !sources.length) return;
+  markedFor = key;
+  marks = {};
+  if (!current) return showFile(shownFile);
+  const source = sources.find((s) => s.file === current.file);
+  if (!source) return;
+  marks[current.file] = functionLines(source.content, current.functions);
+  showFile(current.file);
+  const first = $("viewer").querySelector(".on");
+  if (first) $("viewer").scrollTop = first.offsetTop - $("viewer").offsetTop - 80;
 }
 
 // ---- a run
@@ -165,42 +252,71 @@ const clock = (s) => {
   const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, two = (n) => String(n).padStart(2, "0");
   return h ? `${h}:${two(m)}:${two(s % 60)}` : `${m}:${two(s % 60)}`;
 };
-const duration = (s) => (s < 60 ? `${s} seconds` : `${Math.round(s / 60)} minute${Math.round(s / 60) === 1 ? "" : "s"}`);
 const setText = (node, text) => { if (node.textContent !== text) node.textContent = text; };
 
 function show(view) {
+  const input = view === "input";
+  document.body.dataset.view = view;
   for (const id of ["input", "run", "result"]) $(id).hidden = id !== view;
-  $("details").hidden = view === "input";
+  $("setup").hidden = !input || !$("setup-steps").children.length;
+  $("details").hidden = $("viewer").hidden = $("files").hidden = input;
+  $("input-bar").hidden = !input;
+  $("key").hidden = true;
+  $("line").hidden = view === "result";
+  $("line").classList.toggle("live", view === "run");
+  $("patience").hidden = view !== "run";
+  if (input) {
+    showTab(mode);
+    drawLine();
+  } else {
+    $("panel-paste").hidden = $("panel-folder").hidden = $("paste-foot").hidden = true;
+  }
 }
 
-function follow(job) {
+function drawLine(progress) {
+  const items = [...$("line").children];
+  const now = items.findIndex((li) => progress && li.dataset.stage === progress.stage);
+  items.forEach((li, i) => {
+    li.className = !progress ? "" : i < now ? "done" : i === now ? "now" : "";
+    if (i === now) li.setAttribute("aria-current", "step"); else li.removeAttribute("aria-current");
+    const events = progress ? progress.events.filter((e) => e.stage === li.dataset.stage).slice(i === now ? -4 : -1) : [];
+    const texts = events.map((e) => e.text);
+    if (i === now && !texts.length) texts.push(progress.doing);
+    li.querySelector("p").hidden = texts.length > 0;
+    const list = li.querySelector("ul");
+    if (list.dataset.key !== texts.join("\n")) {
+      list.dataset.key = texts.join("\n");
+      list.replaceChildren(...texts.map((t) => el("li", t)));
+    }
+  });
+}
+
+async function follow(job) {
   if (job.id !== jobId) {
     jobId = job.id;
     logCount = 0;
     stopping = false;
     $("log").textContent = "";
+    marks = {}; markedFor = ""; shownFile = null;
+    sources = await api("/api/source");
+    drawFiles({});
+    if (sources.length) showFile(sources[0].file);
   }
   addLog(job);
   if (job.state !== "running") return finish(job);
-  show("run");
+  if (document.body.dataset.view !== "run") show("run");
   const p = job.progress;
-  setText($("run-title"), `Writing tests for ${job.title}`);
+  setText($("run-title"), `Testing ${job.title}`);
   setText($("clock"), clock(job.seconds));
+  setText($("functions"), p.functions_total ? `${p.functions_started} of ${p.functions_total}` : "0");
+  setText($("tokens"), p.tokens.toLocaleString("en"));
   document.title = `${clock(job.seconds)} Running - TestPilot`;
-  setText($("doing"), stopping ? "Stopping..." : p.doing);
   $("stop").disabled = stopping;
+  setText($("stop"), stopping ? "Stopping..." : "Stop");
   $("wait").hidden = !p.waiting_seconds || stopping;
-  $("wait").textContent = `Pausing for ${p.waiting_seconds}s. The free AI plan limits how much it can do each minute, so this is normal.`;
-  const now = p.stages.findIndex((s) => s.id === p.stage);
-  $("stages").replaceChildren(...p.stages.map((s, i) => {
-    const li = el("li", s.label, i < now ? "done" : i === now ? "now" : "");
-    if (i === now) li.setAttribute("aria-current", "step");
-    return li;
-  }));
-  const counts = [];
-  if (p.functions_started) counts.push(`Function ${p.functions_started} of ${p.functions_total}`);
-  if (p.tokens) counts.push(`${p.tokens.toLocaleString("en")} tokens used`);
-  setText($("counts"), counts.join(", "));
+  setText($("wait"), `Pausing for ${p.waiting_seconds}s. The free AI plan limits how much it can do each minute, so this is normal.`);
+  drawLine(p);
+  markCurrent(p.current);
   clearTimeout(timer);
   timer = setTimeout(poll, 1000);
 }
@@ -219,7 +335,7 @@ async function poll() {
     const job = await api(`/api/job?since=${logCount}`);
     if (!job) return location.reload();              // TestPilot was restarted
     if (job.id !== jobId) return location.reload();  // another tab started a new run
-    follow(job);
+    await follow(job);
   } catch {
     timer = setTimeout(poll, 3000);
   }
@@ -228,38 +344,56 @@ async function poll() {
 function finish(job) {
   const r = job.result, count = r.kept;
   show("result");
-  const title = {
-    done: `${count} test${count === 1 ? "" : "s"} ready for ${job.title}`,
-    empty: `No tests for ${job.title}`,
-    stopped: `Stopped: ${job.title}`,
-  }[job.state];
-  if (job.state === "done" && !r.checked) $("result-title").textContent = `Tests for ${job.title}, not fully checked`;
-  else $("result-title").textContent = title;
+  const title = job.state === "stopped" ? "Stopped" : job.state === "empty" ? "No tests this time"
+    : r.checked ? `${count} test${count === 1 ? "" : "s"} ready to use` : "Tests written, not fully checked";
+  $("result-title").textContent = title;
   document.title = `${title} - TestPilot`;
-  let sub = `Took ${duration(job.seconds)}.`;
-  if (r.final) sub = `Final check: ${r.final.replace(/, coverage.*/, "")}. ` + sub;
+  let sub = r.checked && r.final ? `Final check of ${job.title} in ${setup && setup.sandbox === "local" ? "Python" : "Docker"}: ${r.final.replace(/, coverage.*/, "")}.` : "";
   if (job.state === "stopped") {
     sub = r.tests.length ? "These tests were written before you stopped. They weren't checked, so some may fail."
       : "No tests had been written yet.";
   }
-  if (job.demo) sub += " This was the demo: it only tests divide().";
+  if (job.demo && job.state === "done") sub += " The demo's test code was prepared in advance. The test runs, coverage and clean-up are real.";
   $("result-sub").textContent = sub;
   $("notes").replaceChildren(...r.notes.map((n) => el("li", n)));
   $("notes").hidden = !r.notes.length;
 
-  const after = r.coverage_after;
-  $("coverage").hidden = !r.tests.length || after === null || after === undefined;
-  if (!$("coverage").hidden) {
-    for (const [id, value] of [["before", r.coverage_before], ["after", after]]) {
-      $("bar-" + id).style.width = `${value}%`;
-      $("num-" + id).textContent = `${Math.round(value)}%`;
+  const hasCoverage = r.tests.length > 0 && typeof r.coverage_after === "number";
+  $("coverage").hidden = !hasCoverage;
+  marks = {};
+  if (hasCoverage) {
+    const before = Math.round(r.coverage_before), after = Math.round(r.coverage_after);
+    $("num-after").textContent = `${after}%`;
+    $("num-before").textContent = `Before: ${before}%`;
+    $("bar-after").style.width = `${after}%`;
+    $("bar-before").style.width = `${before}%`;
+    $("meter").setAttribute("aria-label", `Coverage went from ${before}% to ${after}%`);
+    for (const [file, c] of Object.entries(r.coverage)) {
+      marks[file] = {};
+      for (const n of c.executed) marks[file][n] = "hit";
+      for (const n of c.missing) marks[file][n] = "miss";
     }
   }
+  $("key").hidden = !hasCoverage;
+  drawFiles(hasCoverage ? r.coverage : {});
+  if (sources.length) {
+    showFile(shownFile || sources[0].file);
+    $("viewer").scrollTop = 0;
+  }
 
-  const nodes = r.tests.map(({ file, content }) => {
-    const card = el("article", undefined, "card file");
-    const head = el("div", undefined, "row between");
-    const copy = el("button", "Copy", "btn quiet");
+  const figures = [["Time", clock(job.seconds)]];
+  if (r.checked) figures.unshift(["Tests kept", count], ["Thrown away", r.removed.length]);
+  if (job.progress.tokens) figures.push(["Tokens used", job.progress.tokens.toLocaleString("en")]);
+  $("figures").replaceChildren(...figures.map(([label, value]) => {
+    const box = el("div");
+    box.append(el("dt", label), el("dd", value));
+    return box;
+  }));
+
+  $("take").hidden = $("saved").hidden = !r.tests.length;
+  $("saved").replaceChildren("Also saved in ", el("code", r.folder));
+  $("tests").replaceChildren(...r.tests.map(({ file, content }) => {
+    const card = el("article", undefined, "file"), head = el("header"), copy = el("button", "Copy", "btn");
     copy.type = "button";
     copy.setAttribute("aria-label", `Copy ${file}`);
     copy.addEventListener("click", async () => {
@@ -267,31 +401,45 @@ function finish(job) {
       catch { copy.textContent = "Couldn't copy"; }
       setTimeout(() => { copy.textContent = "Copy"; }, 2000);
     });
-    const code = el("pre", content);
+    const code = el("pre");
     code.tabIndex = 0;
+    colour(code, content.trim().replace(/\n{4,}/g, "\n\n\n"));
     head.append(el("h2", file), copy);
     card.append(head, code);
     return card;
-  });
-  if (nodes.length) {
-    const link = el("a", "Download tests (.zip)", "btn primary download");
-    link.href = "/api/tests.zip";
-    const where = el("p", "To use them, unzip into your project folder, next to your code, and run python -m pytest there. They are also saved in ", "help");
-    where.append(el("code", r.folder));
-    where.style.marginBottom = "20px";
-    nodes.unshift(link, where);
-  }
-  $("tests").replaceChildren(...nodes);
+  }));
 
   $("removed").hidden = !r.removed.length;
+  $("removed").open = r.removed.length > 0 && r.removed.length < 4;
   $("removed").querySelector("summary").textContent =
-    `${r.removed.length} test${r.removed.length === 1 ? " was" : "s were"} thrown away`;
+    `Why ${r.removed.length} test${r.removed.length === 1 ? " was" : "s were"} thrown away`;
   $("removed").querySelector("ul").replaceChildren(...r.removed.map(({ test, why }) => {
     const li = el("li");
-    li.append(el("code", test), document.createTextNode(`: ${why}`));
+    const reason = why === "still failing at the end" ? "It failed when it was run" : why[0].toUpperCase() + why.slice(1);
+    li.append(el("code", test.split("::").pop()), el("span", reason));
     return li;
   }));
+  document.querySelector(".work").scrollTop = 0;
   $("result-title").focus({ preventScroll: true });
+}
+
+// ---- the editor
+function drawEditor() {
+  const code = $("code").value, count = code ? code.split("\n").length : 0;
+  colour($("paint"), code + "\n");  // the extra line keeps the last one from being cut off
+  $("numbers").textContent = Array.from({ length: Math.max(count, 1) }, (_, i) => i + 1).join("\n");
+  const functions = (code.match(/^\s*(async\s+)?def\s/gm) || []).length;
+  $("size-info").textContent = count ? `${count} line${count === 1 ? "" : "s"}, ${functions} function${functions === 1 ? "" : "s"}` : "";
+}
+function setCode(code, name) {
+  $("code").value = code;
+  $("name").value = name;
+  drawEditor();
+  showError("");
+}
+async function loadExample() {
+  const response = await fetch("/example.py");
+  if (response.ok) setCode((await response.text()).trimEnd(), "shipping.py");
 }
 
 // ---- wiring
@@ -300,11 +448,9 @@ $("tab-folder").addEventListener("click", () => showTab("folder"));
 document.querySelector(".tabs").addEventListener("keydown", (e) => {
   if (e.key === "ArrowLeft" || e.key === "ArrowRight") showTab(mode === "paste" ? "folder" : "paste", true);
 });
-$("example").addEventListener("click", () => {
-  $("code").value = EXAMPLE;
-  $("name").value = "shipping.py";
-  showError("");
-});
+$("code").addEventListener("input", drawEditor);
+$("example").addEventListener("click", loadExample);
+$("clear").addEventListener("click", () => { setCode("", "my_code.py"); $("code").focus(); });
 $("pick").addEventListener("click", () => $("folder").click());
 $("folder").addEventListener("change", (e) => { pickFolder(e.target.files); });
 $("input").addEventListener("submit", (e) => { e.preventDefault(); if (!$("go").disabled) start(mode); });
@@ -313,20 +459,23 @@ $("recheck").addEventListener("click", checkSetup);
 $("stop").addEventListener("click", async () => {
   stopping = true;
   $("stop").disabled = true;
-  $("doing").textContent = "Stopping...";
+  $("stop").textContent = "Stopping...";
   try { await api("/api/stop", {}); } catch { stopping = false; }
 });
 $("again").addEventListener("click", () => {
   show("input");
   document.title = "TestPilot";
   checkSetup();
+  document.querySelector(".work").scrollTop = 0;
   scrollTo(0, 0);
 });
 
 (async () => {
+  drawEditor();
   checkSetup();
   try {
     const job = await api("/api/job");
-    if (job) follow(job);  // the page was refreshed or reopened
+    if (!$("code").value) await loadExample();
+    if (job) await follow(job);  // the page was refreshed or reopened
   } catch { /* the "lost contact" message is showing */ }
 })();

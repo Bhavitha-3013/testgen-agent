@@ -179,7 +179,8 @@ limit runs out, the run stops with a message saying to continue tomorrow.
 ## Use it in your browser
 
 `web.py` opens TestPilot as a page on your own computer. Paste Python code or choose a folder, click
-**Generate tests**, and see the tests, the coverage before and after, and what was thrown away.
+**Generate tests**, and watch the functions being worked on light up in your code. At the end every line
+is marked as tested or not, next to the finished tests, the coverage and what was thrown away.
 
 Windows PowerShell, in the `testgen-agent` folder, with Docker Desktop running:
 
@@ -190,7 +191,8 @@ python web.py
 
 Your browser opens http://127.0.0.1:8765. Keep the PowerShell window open while you use the page, and
 press Ctrl+C in it when you're done. If Docker or the key in `.env` is missing, the page says what to do.
-**Play the demo** needs Docker but no key.
+**Play the demo** needs Docker but no key: its test code is prepared in advance, and the test runs,
+coverage and clean-up are real.
 
 - It runs `cli.py` for you, with Groq by default. For another provider: `python web.py --provider gemini`.
 - On Groq's free tier a run pauses often (8,000 tokens a minute). The page shows a clock, the current
@@ -256,6 +258,7 @@ testgen-agent/
 ├── evals/                # repos.json, run_eval.py, results/
 │                         # (harness/baseline.py is the one-shot comparison)
 ├── examples/practice_repo/   # calculator.py + string_utils.py, no tests
+├── examples/shipping/        # the web page's example and demo
 ├── tests/                # tests for the harness itself
 ├── docs/notes.md         # problems hit + what I learned
 └── cli.py

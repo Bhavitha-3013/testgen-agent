@@ -24,7 +24,7 @@ def show_retries() -> None:
         logger.setLevel(logging.INFO)
         logger.propagate = False
 
-PROVIDERS = ("anthropic", "openai", "gemini", "groq", "ollama", "scripted")
+PROVIDERS = ("anthropic", "openai", "gemini", "groq", "ollama", "scripted", "demo")
 # providers that cost nothing (so budgets are counted in tokens, not dollars)
 FREE_PROVIDERS = ("groq", "ollama")
 
@@ -43,6 +43,9 @@ def make_provider(name: str, model: str | None = None) -> LLMProvider:
     if name == "scripted":
         from harness.providers.scripted_provider import ScriptedProvider, demo_script
         return ScriptedProvider(demo_script())
+    if name == "demo":
+        from harness.providers.demo_provider import DemoProvider
+        return DemoProvider()
     raise ValueError(f"unknown provider '{name}', choose from {', '.join(PROVIDERS)}")
 
 

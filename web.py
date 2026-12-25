@@ -29,14 +29,17 @@ from urllib.parse import parse_qs, urlsplit
 from harness import env
 from harness.providers import FREE_PROVIDERS, PROVIDERS
 from harness.sandbox import DockerRunner
-from harness.webjobs import (DEMO_REPO, DEMO_TARGET, InputError, Job, check_code, check_module_name,
+from harness.webjobs import (DEMO_REPO, InputError, Job, check_code, check_module_name,
                              save_project)
 
 WEBUI = env.PROJECT_ROOT / "webui"
 STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/favicon.svg": ("favicon.svg", "image/svg+xml")}
+          "/favicon.svg": ("favicon.svg", "image/svg+xml"),
+          "/fonts/archivo.woff2": ("fonts/archivo.woff2", "font/woff2"),
+          "/fonts/jetbrains-mono.woff2": ("fonts/jetbrains-mono.woff2", "font/woff2"),
+          "/example.py": ("../examples/shipping/shipping.py", "text/plain; charset=utf-8")}
 MAX_BODY = 40_000_000
 TOKEN_LIMITS = {"small": 30_000, "normal": 90_000, "large": 180_000}  # Groq's free day is 200,000
 
@@ -95,8 +98,8 @@ class App:
         mode, repo = body.get("mode"), folder / "project"
         if mode == "demo":
             shutil.copytree(DEMO_REPO, repo, ignore=shutil.ignore_patterns("tests", "__pycache__"))
-            return Job(folder, repo, ["--provider", "scripted", "--target", DEMO_TARGET,
-                                      "--sandbox", self.sandbox], "calculator.py (demo)", True, self.cli)
+            return Job(folder, repo, ["--provider", "demo", "--sandbox", self.sandbox],
+                       "shipping.py", True, self.cli)
         if mode == "paste":
             code = str(body.get("code", "")).replace("\r\n", "\n")
             title = check_module_name(str(body.get("name", "")))
@@ -172,6 +175,8 @@ class Handler(BaseHTTPRequestHandler):
             since = parse_qs(url.query).get("since", ["0"])[0]
             job = self.app.job
             return self._json(job.snapshot(int(since) if since.isdecimal() else 0) if job else None)
+        if url.path == "/api/source":
+            return self._json(self.app.job.sources if self.app.job else [])
         if url.path == "/api/tests.zip" and (data := self.app.tests_zip()):
             return self._send(200, data, "application/zip",
                               Content_Disposition='attachment; filename="testpilot-tests.zip"')
@@ -219,7 +224,7 @@ class Server(ThreadingHTTPServer):
 def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description="Open TestPilot as a page in your browser.")
     p.add_argument("--port", type=int, default=8765)
-    p.add_argument("--provider", choices=[x for x in PROVIDERS if x != "scripted"], default="groq")
+    p.add_argument("--provider", choices=[x for x in PROVIDERS if x not in ("scripted", "demo")], default="groq")
     p.add_argument("--sandbox", choices=("docker", "local"), default="docker",
                    help="local runs AI-written tests directly on your computer, with no protection")
     p.add_argument("--no-browser", action="store_true", help="don't open the browser")
