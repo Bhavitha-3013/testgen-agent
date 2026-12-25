@@ -5,6 +5,8 @@ import http.client
 import io
 import json
 import os
+import socket
+import struct
 import sys
 import threading
 import time
@@ -232,3 +234,55 @@ def test_setup_sees_a_new_key_without_a_restart(tmp_path, monkeypatch):
     setup = app.setup()
     assert setup["key_ok"] and "abc" not in json.dumps(setup)
     assert "GROQ_API_KEY" not in os.environ  # cli.py reads .env itself, so a changed key is used
+
+
+@pytest.mark.parametrize("path", ["/api/run", "/api/stop"])
+def test_browser_leaving_before_the_answer_is_not_an_error(tmp_path, monkeypatch, capfd, path):
+    """Refreshing or closing the page while a run starts or stops: no traceback, no false failure."""
+    asked, left, answered = threading.Event(), threading.Event(), threading.Event()
+
+    class SlowJob:
+        def snapshot(self):
+            return {}
+
+        def stop(self):
+            asked.set()
+            left.wait(5)
+            time.sleep(0.2)  # let the closed connection arrive
+
+    def slow_start(body):
+        SlowJob().stop()
+        return SlowJob()
+
+    app = web.App(runs_dir=tmp_path / "runs", sandbox="local")
+    app.job = SlowJob()
+    monkeypatch.setattr(app, "start", slow_start)
+    server = web.Server(0, app)
+    done = server.shutdown_request
+    monkeypatch.setattr(server, "shutdown_request", lambda request: (done(request), answered.set()))
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        port = server.server_address[1]
+        with socket.create_connection(("127.0.0.1", port)) as browser:
+            browser.sendall(f"POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nContent-Type: application/json\r\n"
+                            "Content-Length: 2\r\n\r\n{}".encode())
+            assert asked.wait(5)
+            browser.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii" if os.name != "nt" else "hh", 1, 0))
+        left.set()
+        assert answered.wait(5)
+        assert capfd.readouterr().err == ""
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_a_run_that_cannot_start_says_why_on_the_page_and_in_the_window(serve, monkeypatch, capfd):
+    call = serve()
+
+    def broken(*args, **kwargs):
+        raise PermissionError("Access is denied")
+
+    monkeypatch.setattr(webjobs.subprocess, "Popen", broken)
+    status, body = call("POST", "/api/run", {"mode": "demo"})
+    assert status == 500 and "Access is denied" in body["error"]
+    assert "Access is denied" in capfd.readouterr().err

@@ -218,16 +218,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "The request couldn't be read."}, 400)
         try:
             if self.path == "/api/run":
-                return self._json(self.app.start(body).snapshot())
-            if self.path == "/api/stop":
+                answer, status = self.app.start(body).snapshot(), 200
+            elif self.path == "/api/stop":
                 if self.app.job:
                     self.app.job.stop()
-                return self._json({"ok": True})
+                answer, status = {"ok": True}, 200
+            else:
+                answer, status = {"error": "not found"}, 404
         except InputError as exc:
-            return self._json({"error": str(exc)}, 400)
+            answer, status = {"error": str(exc)}, 400
         except OSError as exc:
-            return self._json({"error": f"The run couldn't start: {exc}"}, 500)
-        self._json({"error": "not found"}, 404)
+            message = f"The run couldn't {'stop' if self.path == '/api/stop' else 'start'}: {exc}"
+            print(message, file=sys.stderr, flush=True)
+            answer, status = {"error": message}, 500
+        # Outside the try: a browser that has left also raises OSError, and that isn't a failed run.
+        self._json(answer, status)
 
 
 class Server(ThreadingHTTPServer):
@@ -238,6 +243,11 @@ class Server(ThreadingHTTPServer):
     def __init__(self, port: int, app: App) -> None:
         self.app = app
         super().__init__(("127.0.0.1", port), Handler)  # 127.0.0.1: not reachable from the network
+
+    def handle_error(self, request, client_address) -> None:
+        # The page was refreshed or closed before its answer was ready. Runs carry on without it.
+        if not isinstance(sys.exc_info()[1], ConnectionError):
+            super().handle_error(request, client_address)
 
 
 def main(argv: list[str] | None = None) -> int:
