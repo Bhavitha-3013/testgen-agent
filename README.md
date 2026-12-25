@@ -220,6 +220,27 @@ coverage and clean-up are real.
 - It works on a copy in `runs/web/`, so your own folder is never changed. Files starting with a dot
   (such as `.env`) and `venv` folders are not copied.
 
+### The online version
+
+https://bhavitha-3013.github.io/testgen-agent/ runs the same agent with nothing to install. There is no
+server: Python itself runs in the visitor's browser ([Pyodide](https://pyodide.org)), with the code in
+`harness/` used as it is. `harness/browser.py` swaps in the parts a browser doesn't have.
+
+- **Load Demo** needs no key. Its test code is prepared in advance; the test runs, coverage and clean-up are real.
+- **Your own code** needs a free key from Groq or Google Gemini. The key stays in your browser tab (closing
+  the tab removes it) and goes only to that AI service.
+- **There is no Docker sandbox online.** The tests run in a background worker inside the tab. They can't reach
+  your files, and a Content-Security-Policy only lets them connect to this site and the two AI services.
+- Code that needs threads, subprocesses or extra packages can't be tested there. Use `python web.py` for
+  the Docker sandbox.
+
+To build and try the website on your own computer:
+
+```bash
+python scripts/build_site.py      # downloads Python for the browser (pinned) and writes _site/
+python -m http.server 8080 --bind 127.0.0.1 --directory _site     # then open http://127.0.0.1:8080
+```
+
 ## Quick start
 
 ```bash
@@ -297,8 +318,11 @@ More detail, week by week: [docs/notes.md](docs/notes.md).
 testgen-agent/
 ├── web.py                # the local web page: python web.py
 ├── webui/                # its HTML, CSS and JavaScript (no build step)
+│   └── online/           # website only: runs the agent in the visitor's browser
+├── scripts/build_site.py # puts the public website together
 ├── harness/
 │   ├── webjobs.py        # one run started from the page: input checks, progress, result
+│   ├── browser.py        # the online version: pytest and AI calls inside a browser
 │   ├── agent_loop.py     # core loop + system prompt
 │   ├── tools.py          # list_files, read_file, write_test_file, run_tests
 │   ├── providers/        # Claude, OpenAI/Gemini, scripted (fake) adapters

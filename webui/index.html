@@ -32,7 +32,7 @@
     <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.300-4.300a2 2 0 0 1 0-2.800l9.600-9.600a2 2 0 0 1 2.800 0l5.600 5.600a2 2 0 0 1 0 2.800L13 21M22 21H7M5 11l9 9"/></symbol>
   </svg>
   <header>
-    <a class="logo" href="/" aria-label="TestPilot home"><img src="favicon.svg" alt="" width="24" height="24">TestPilot</a>
+    <a class="logo" href="../" aria-label="TestPilot home"><img src="favicon.svg" alt="" width="24" height="24">TestPilot</a>
     <ul class="ready" id="ready" aria-label="Setup"></ul>
   </header>
   <p id="lost" class="alert" role="alert" hidden>This page lost contact with TestPilot. Check that the
@@ -73,8 +73,9 @@
           <span class="tile"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg></span>
           <p id="picked" role="status">Select a Python project folder</p>
           <button type="button" class="btn light" id="pick">Choose Folder</button>
-          <p class="dim">Your browser may ask to "upload" the files. They are copied to a local workspace on this
-            computer, and the original folder is never modified.</p>
+          <p class="dim">Your browser may ask to "upload" the files. <span data-local-only>They are copied to a local workspace on this
+            computer, and the original folder is never modified.</span><span data-online-only>They stay in this browser tab;
+            only the Python code being tested goes to the AI service.</span></p>
         </div>
         <ul id="tree" class="tree"></ul>
       </div>
@@ -88,14 +89,31 @@
     <section class="work" aria-label="Tests">
       <section id="setup" class="setup" hidden aria-labelledby="setup-title">
         <h2 id="setup-title">Complete Setup</h2>
-        <ol id="setup-steps"></ol>
-        <button type="button" class="btn quiet" id="recheck">Check Again</button>
+        <ol id="setup-steps" data-local-only></ol>
+        <button type="button" class="btn quiet" id="recheck" data-local-only>Check Again</button>
       </section>
+
+      <!-- Only on the public website (scripts/build_site.py adds data-online to <html>) -->
+      <form id="key-form" class="setup" data-online-only novalidate hidden aria-labelledby="key-title">
+        <h2 id="key-title">Add a free AI key to test your own code</h2>
+        <p>The AI that writes the tests needs a key. It's free and takes about a minute, with no card. Or press
+          <b>Load Demo</b> below to see a run without one.</p>
+        <div class="key-row">
+          <select id="key-provider" aria-label="AI service"><option value="gemini">Google Gemini</option><option value="groq">Groq</option></select>
+          <input id="key-value" type="password" placeholder="Paste your key here" aria-label="Your key" autocomplete="off" spellcheck="false">
+          <button type="submit" class="btn primary">Use Key</button>
+        </div>
+        <p id="key-error" class="alert" role="alert" hidden></p>
+        <p><a id="key-link" target="_blank" rel="noopener"></a></p>
+        <p class="dim">Your key stays in this browser tab and is sent only to the AI service. Closing the tab removes it.</p>
+      </form>
 
       <form id="input" novalidate>
         <h1>Generate Unit Tests</h1>
-        <p class="lead">Automatically synthesize, execute, and prune pytest suites inside an isolated Docker
+        <p class="lead" data-local-only>Automatically synthesize, execute, and prune pytest suites inside an isolated Docker
           sandbox.</p>
+        <p class="lead" data-online-only>Automatically synthesize, execute, and prune pytest suites, right here in your
+          browser.</p>
         <fieldset class="sizes">
           <legend>Token Budget</legend>
           <label><input type="radio" name="size" value="small"><b>Standard</b><span>30,000</span></label>
@@ -106,8 +124,12 @@
           <button type="submit" class="btn primary" id="go"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run Test Agent</button>
           <button type="button" class="btn quiet" id="demo"><svg class="i" aria-hidden="true"><use href="#i-demo"/></svg>Load Demo</button>
         </div>
+        <p id="starting" class="dim" role="status" hidden>Loading Python into your browser. The first time can take up to a minute on a slow connection.</p>
         <p id="error" class="alert" role="alert" hidden></p>
         <p class="info"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><span id="privacy"></span></p>
+        <p class="info" data-online-only><svg class="i" aria-hidden="true"><use href="#i-box"/></svg><span>This online version runs the tests inside this browser tab, not in the Docker sandbox. For Docker,
+          <a href="https://github.com/Bhavitha-3013/testgen-agent#use-it-in-your-browser">run TestPilot on your computer</a>.</span></p>
+        <button type="button" class="link-dark" id="forget" data-online-only hidden>Remove my key</button>
       </form>
 
       <section id="run" hidden aria-labelledby="run-title">
@@ -125,11 +147,11 @@
 
       <h2 id="line-title" class="label">Agent pipeline</h2>
       <ol id="line" class="line">
-        <li data-stage="draft"><h3>Synthesize Suite</h3><p>Generate initial pytest coverage from AST/source context and execute in Docker.</p><ul class="events"></ul></li>
+        <li data-stage="draft"><h3>Synthesize Suite</h3><p>Generate initial pytest coverage from AST/source context and execute it.</p><ul class="events"></ul></li>
         <li data-stage="gaps"><h3>Coverage Gap Analysis</h3><p>Identify uncovered lines and synthesize targeted edge-case tests.</p><ul class="events"></ul></li>
         <li data-stage="clean"><h3>Verify &amp; Prune</h3><p>Remove failing tests and tests without assertions, then run final validation.</p><ul class="events"></ul></li>
       </ol>
-      <p class="dim" id="patience" hidden>The run continues in the background. Keep the PowerShell window open.</p>
+      <p class="dim" id="patience" hidden><span data-local-only>The run continues in the background. Keep the PowerShell window open.</span><span data-online-only>Keep this tab open until the run finishes.</span></p>
 
       <section id="result" hidden aria-labelledby="result-title">
         <div class="row between">

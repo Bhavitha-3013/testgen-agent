@@ -25,8 +25,9 @@ code { font-size: .88em; }
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 .i { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
-/* web.py marks the page with data-live: the agent is running, so the code box replaces the screenshot */
-html:not([data-live]) [data-live-only], html[data-live] [data-static], [hidden] { display: none !important; }
+/* web.py marks the page with data-live: the agent is there, so the code box replaces the screenshot.
+   The published page has data-online too: the agent runs in the visitor's browser (scripts/build_site.py) */
+html:not([data-live]) [data-live-only], html[data-live] [data-static], html:not([data-online]) [data-online-only], html[data-online] [data-local-only], [hidden] { display: none !important; }
 
 /* ---- header ---- */
 .top { position: sticky; top: 0; z-index: 20; background: var(--slate-900); border-bottom: 1px solid transparent; color: #fff; transition: border-color .15s; }
@@ -194,6 +195,7 @@ footer .mono { font-size: 12.5px; }
 .try-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--slate-700); background: var(--slate-800); font-size: 13px; color: var(--slate-soft); }
 .try-foot .btn { font-family: var(--sans); cursor: pointer; } .try-foot .btn:disabled { opacity: .6; cursor: default; }
 .try-foot .ghost { background: none; border-color: #475569; } .try-foot span:last-child { margin-left: auto; padding-right: 4px; }
+.try-note { margin: 0; padding: 0 16px 14px; background: var(--slate-800); font-size: 13px; line-height: 1.5; color: var(--slate-soft); } .try-note b { color: var(--slate-ink); font-weight: 500; }
 [data-live] .hero { padding-bottom: 72px; }
 @media (min-width: 961px) {
   [data-live] .hero { padding-top: 64px; }

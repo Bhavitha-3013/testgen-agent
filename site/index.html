@@ -41,7 +41,7 @@
       </nav>
       <div class="actions">
         <a class="icon-btn" href="https://github.com/Bhavitha-3013/testgen-agent" aria-label="View source on GitHub" title="View source on GitHub"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <a class="btn primary" href="/app/" data-live-only>Open app<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+        <a class="btn primary" href="app/" data-live-only>Open app<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         <a class="btn primary" href="#start" data-static>Get started<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
         <button class="icon-btn menu-btn" aria-expanded="false" aria-controls="nav" aria-label="Menu"><svg class="i" aria-hidden="true"><use href="#i-menu"/></svg></button>
       </div>
@@ -62,18 +62,18 @@
         </ul>
         <div class="buttons">
           <a class="btn primary" href="#start" data-static>Get started<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
-          <a class="btn ghost" href="/app/" data-live-only><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg>Open full app</a>
+          <a class="btn ghost" href="app/" data-live-only><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg>Open full app</a>
           <a class="btn ghost" href="https://github.com/Bhavitha-3013/testgen-agent"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>View source</a>
         </div>
         <p class="run-note" data-static>To test your own code, start the web app with <code>python web.py</code>.
           <a href="#start" id="local-link">See how</a></p>
-        <!-- Shown only when web.py serves this page, because the agent needs Docker and an API key. -->
+        <!-- Hidden when this file is opened on its own: web.py or the published website runs the agent. -->
         <form class="window try" id="try" data-live-only novalidate>
           <div class="try-bar">
             <svg class="i" aria-hidden="true"><use href="#i-file"/></svg>
             <input id="try-name" type="text" value="my_code.py" aria-label="File name" spellcheck="false" autocomplete="off" maxlength="80">
             <button type="button" id="try-clear">Clear</button>
-            <a href="/app/#folder">Open a folder</a>
+            <a href="app/#folder">Open a folder</a>
           </div>
           <div class="try-code"><div class="try-stack">
             <pre id="try-paint" aria-hidden="true"></pre>
@@ -85,6 +85,8 @@
             <button type="button" class="btn ghost" id="try-demo">Load Demo</button>
             <span id="try-privacy"></span>
           </div>
+          <p class="try-note" data-online-only><b>Load Demo</b> needs no key: its test code was prepared in advance, and the
+            test runs are real. Your own code needs a free AI key. Online, tests run inside your browser tab, not in the Docker sandbox.</p>
         </form>
         <div class="stats">
           <div class="stat"><b>70%<small>vs 63%</small></b><span>Mutation score vs one-shot baseline</span></div>
@@ -153,7 +155,7 @@
         <div>
           <p class="label">Web app</p>
           <h2>Paste code. Watch the agent work.</h2>
-          <p class="sub">A local web app on top of the same agent. Run it with <code>python web.py</code> and it opens in your browser.</p>
+          <p class="sub"><span data-online-only><a href="app/">Open it here</a> and it runs in your browser. For the Docker sandbox, run <code>python web.py</code> on your computer.</span><span data-local-only>A local web app on top of the same agent. Run it with <code>python web.py</code> and it opens in your browser.</span></p>
           <ul class="ticks">
             <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Live progress.</b> The functions being tested light up in the editor, with elapsed time and token usage.</span></li>
             <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Line-level coverage.</b> Every line is marked covered or uncovered when the run finishes.</span></li>
@@ -188,7 +190,7 @@
         <h2>Built to be safe, cheap and inspectable</h2>
         <p class="sub">Guarantees live in code, not in the prompt.</p>
         <div class="grid3">
-          <div class="card feature"><div class="ico"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></div><h3>Isolated execution</h3><p>Tests run in Docker with a read-only copy of the code, no network, and CPU, memory and time limits. The agent can only write <code>tests/**/test_*.py</code>.</p></div>
+          <div class="card feature"><div class="ico"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg></div><h3>Isolated execution</h3><p>The installed version runs tests in Docker with a read-only copy of the code, no network, and CPU, memory and time limits. The agent can only write <code>tests/**/test_*.py</code>.</p></div>
           <div class="card feature"><div class="ico"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></div><h3>Provider-agnostic</h3><p>One small interface covers Groq, Ollama, Claude, OpenAI and Gemini. Requests are paced and split to fit free-tier limits.</p></div>
           <div class="card feature"><div class="ico"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg></div><h3>Full audit trail</h3><p>Every step, tool call, token and rupee is logged to a JSON file, so any run can be inspected afterwards.</p></div>
         </div>
@@ -233,7 +235,7 @@
 <span class="p">$</span> python cli.py ../tinydb --from-scratch --provider groq</code></pre>
           </div>
         </div>
-        <p class="info"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Code is transmitted to the selected LLM provider for test generation; avoid proprietary source code. Demo mode executes locally using prepared responses.</span></p>
+        <p class="info"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Code is transmitted to the selected LLM provider for test generation; avoid proprietary source code. Demo mode executes locally using prepared responses.<span data-online-only> On this website, your key stays in your browser tab and is sent only to the AI service.</span></span></p>
       </div>
     </section>
   </main>
