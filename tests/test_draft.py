@@ -57,6 +57,7 @@ def test_draft_keeps_passing_tests_and_skips_failed_calls(tmp_path):
     assert result.files == ["tests/test_calculator_draft.py"]
     assert result.tests_written == 3                           # the cut-off test was dropped
     assert result.tests_kept == 2                              # the wrong one was deleted
+    assert [test for test, _ in result.removed] == ["tests/test_calculator_draft.py::test_wrong"]
     assert "string_utils.py" in result.errors[0]               # too big: left to the planner
     text = (repo / "tests" / "test_calculator_draft.py").read_text()
     assert "test_wrong" not in text and "test_add" in text

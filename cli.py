@@ -137,7 +137,7 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"Drafting a one-shot test file for {len(modules)} module(s)...")
                 draft = draft_tests(provider, toolbox, tracker, modules)
                 tracker.meta["draft"] = {"files": draft.files, "tests_written": draft.tests_written,
-                                         "tests_kept": draft.tests_kept}
+                                         "tests_kept": draft.tests_kept, "removed": draft.removed}
             plan = run_planned(provider, toolbox, tracker,
                                steps_per_batch=args.max_steps or DEFAULT_STEPS_PER_BATCH,
                                batch_size=args.batch_size or provider.batch_size or DEFAULT_BATCH_SIZE,
@@ -194,6 +194,10 @@ def finish(args, toolbox: Toolbox, runner, tracker: Tracker, agent_ok: bool,
             "rejected_at_write": toolbox.rejected_tests,
             "final": curation.final_report.summary() if curation.final_report else None,
         }
+        if curation.final_report:  # the web page colours each line with this
+            tracker.meta["coverage"] = {
+                f.path: {"percent": f.percent, "missing": f.missing_lines, "executed": f.executed_lines}
+                for f in curation.final_report.files}
         for test, reason in curation.removed:
             print(f"  removed {test}  ({reason})")
         print(f"  kept {len(curation.kept)} new tests")

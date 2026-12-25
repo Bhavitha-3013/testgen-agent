@@ -3,10 +3,28 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 5 done (evaluation harness).** TestPilot 70% vs one-shot baseline 63% mutation score on 3 repos (one run each). Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
-> Week 4: It finds untested functions with `ast` + coverage, sends the model only
-> the code it needs, runs tests in a locked-down Docker container, keeps only tests that pass **and**
-> add coverage, and prints the cost per module in $ and ₹. Evals come in Week 5.
+> **Result:** TestPilot's tests caught 70% of injected bugs vs 63% for a one-shot baseline, on 3
+> open-source repos (one run each, free Groq model), and 100% of its tests pass vs 83%. See
+> [Results](#results) and [Limitations](#limitations). Landing page: [`site/`](site/index.html).
+
+## Architecture
+
+```mermaid
+flowchart LR
+    R[Python repo] --> D[Draft<br/>one call per module]
+    D --> C1[Clean-up<br/>drop failing and weak tests]
+    C1 --> G[Find gaps<br/>coverage + ast]
+    G --> A[Agent loop<br/>fills gaps, a few functions at a time]
+    A --> M[Mutant round<br/>tests aimed at surviving mutants]
+    M --> C2[Final clean-up<br/>keep passing tests]
+    C2 --> T[tests/ + run log + cost]
+
+    A <-->|list_files, read_file,<br/>write_test_file, run_tests| S[(Docker sandbox<br/>read-only, no network)]
+    A <--> L{{LLM provider<br/>Groq, Ollama, Claude,<br/>OpenAI, Gemini}}
+```
+
+Every LLM call goes through one provider interface (`harness/providers/`); every test run goes
+through the sandbox (`harness/sandbox.py`); every step, token and rupee is logged (`harness/tracker.py`).
 
 ## How it works
 
@@ -176,6 +194,32 @@ Free calls cost $0, so `--max-cost` can't stop a run; use `--max-tokens` instead
 daily allowance, and 300,000 on Ollama, which has no daily limit. Groq calls are paced to stay under its per-minute limits; if the daily
 limit runs out, the run stops with a message saying to continue tomorrow.
 
+## Use it in your browser
+
+`web.py` opens the landing page on your own computer, with a box for your code. Paste Python code, or
+choose a folder in the full app (`/app/`), click **Run Test Agent**, and watch the functions being
+worked on light up in your code. At the end every line is marked as tested or not, next to the finished
+tests, the coverage and what was thrown away.
+
+Windows PowerShell, in the `testgen-agent` folder, with Docker Desktop running:
+
+```powershell
+python -m pip install -r requirements.txt     # first time only
+python web.py
+```
+
+Your browser opens http://127.0.0.1:8765. Keep the PowerShell window open while you use the page, and
+press Ctrl+C in it when you're done. If Docker or the key in `.env` is missing, the page says what to do.
+**Load Demo** needs Docker but no key: its test code is prepared in advance, and the test runs,
+coverage and clean-up are real.
+
+- It runs `cli.py` for you, with Groq by default. For another provider: `python web.py --provider gemini`.
+- On Groq's free tier a run pauses often (8,000 tokens a minute). The page shows a clock, the current
+  step and a countdown for each pause, so you can tell it is still working.
+- Only your computer can open the page. Your Python code does go to the AI provider.
+- It works on a copy in `runs/web/`, so your own folder is never changed. Files starting with a dot
+  (such as `.env`) and `venv` folders are not copied.
+
 ## Quick start
 
 ```bash
@@ -212,11 +256,48 @@ Run the harness's own tests:
 python -m pytest
 ```
 
+## Limitations
+
+- **Small evaluation.** Three repos (inflection, tinydb, semver), one run each. The one-shot
+  baseline varies a lot between runs, so a few points of difference may not hold.
+- **Not a clear win everywhere.** inflection is a tie, and average coverage is slightly lower for
+  TestPilot (90% vs 92%).
+- **Moving target.** The repos were run on slightly different versions of the code while bugs were
+  being fixed; semver was re-scored afterwards with `--rescore` (same tests, no new LLM calls).
+- **Pure Python only.** Modules that need packages the sandbox doesn't have (e.g. `numpy`) are
+  skipped, and the sandbox has no network.
+- **Free tier is slow.** On Groq's free tier the agent takes about 15 minutes per repo, and the
+  daily token limit allows about one repo per day.
+- **mutmut needs Docker on Windows**, and it skips decorated functions, so some code can't be scored.
+
+## Challenges & what I learned
+
+- **Check the measurement before believing the number.** A 0% mutation score on inflection and a
+  missing one on semver were bugs in the measurement, not in the tests: once a docs file changed
+  `sys.path`, once semver's own pytest config did. In both cases the tests ran the original code instead of mutmut's changed copy.
+- **Passing is not checking.** My first version had a 100% pass rate but caught about as many bugs
+  as one LLM call. Leading with mutation score, then feeding surviving mutants back to the agent,
+  is what moved it.
+- **An agent loop can waste its budget.** Re-sending history and whole files ate most tokens, so a
+  single one-shot call often beat the whole loop. Fix: draft first, then let the agent fill only gaps.
+- **Free models need engineering.** Groq's free tier refuses any request over 8,000 tokens and
+  sometimes returns malformed tool calls. Pacing, splitting big files and retrying bad tool calls
+  made a free model usable.
+- **Don't score on what you trained on.** The mutant round is kept away from the modules the score
+  is measured on, so the result isn't inflated.
+- **Safety lives in code, not prompts.** Path checks, the tests-only write rule and the Docker
+  sandbox don't depend on the model behaving.
+
+More detail, week by week: [docs/notes.md](docs/notes.md).
+
 ## Layout
 
 ```
 testgen-agent/
+├── web.py                # the local web page: python web.py
+├── webui/                # its HTML, CSS and JavaScript (no build step)
 ├── harness/
+│   ├── webjobs.py        # one run started from the page: input checks, progress, result
 │   ├── agent_loop.py     # core loop + system prompt
 │   ├── tools.py          # list_files, read_file, write_test_file, run_tests
 │   ├── providers/        # Claude, OpenAI/Gemini, scripted (fake) adapters
@@ -230,8 +311,10 @@ testgen-agent/
 ├── evals/                # repos.json, run_eval.py, results/
 │                         # (harness/baseline.py is the one-shot comparison)
 ├── examples/practice_repo/   # calculator.py + string_utils.py, no tests
+├── examples/shipping/        # the web page's example and demo
 ├── tests/                # tests for the harness itself
 ├── docs/notes.md         # problems hit + what I learned
+├── site/                 # landing page; web.py serves it with a working code box, a static host without
 └── cli.py
 ```
 
@@ -243,4 +326,4 @@ testgen-agent/
 - [x] Week 3: self-repair, quality filters for useless tests
 - [x] Week 4: AST-based context selection, cost tracking
 - [x] Week 5: evaluation on 5 repos vs. a one-shot baseline
-- [ ] Week 6: polished CLI, results, demo
+- [ ] Week 6: landing page and README (done), demo GIF, resume bullet

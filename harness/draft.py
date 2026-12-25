@@ -47,6 +47,7 @@ class DraftResult:
     tests_written: int = 0
     tests_kept: int = 0
     errors: list[str] = field(default_factory=list)
+    removed: list[tuple[str, str]] = field(default_factory=list)  # (test, reason)
 
 
 def salvage(code: str) -> str:
@@ -116,6 +117,7 @@ def draft_tests(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker, modul
 
     if result.files:
         curation = curate(toolbox)  # deletes failing draft tests; files that don't import go too
+        result.removed = list(curation.removed)
         result.tests_kept = sum(1 for k in curation.kept if k.split("::")[0] in result.files)
         log(f"Draft: {result.tests_kept} of {result.tests_written} tests pass and are kept "
             f"({curation.summary()})")
