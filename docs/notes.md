@@ -166,3 +166,18 @@ For the Week 6 landing page (not the CLI): no horizontal scroll or mobile overfl
 every page mobile-optimized, favicon, page titles and meta descriptions, clickable logo, clickable
 email/phone, working footer links and buttons, no broken links, custom 404 page, current copyright
 year, compressed images, success and error messages on forms, no placeholder text, no unused nav items.
+
+## The repo's own pytest config can hide mutants
+
+semver's `.pytest.ini` has `pythonpath = src tests`. Under mutmut that put the original
+`src/` ahead of mutmut's mutated copy, so every test ran the unmutated code and mutmut
+reported "could not find any test case for any mutant". mutmut now runs pytest with
+`-o pythonpath=` as well as `-o addopts=`. Checked on semver 3.2.1 in Docker: 0 mutants
+tested before, 65 of 647 killed after (with only two small tests).
+
+Also: one test file that fails to import used to stop pytest's whole run, so the clean-up
+saw no results, kept nothing and left failing tests behind. Every run now passes
+`--continue-on-collection-errors`.
+
+`python evals/run_eval.py semver --rescore` mutation-tests the tests a saved run left in
+`runs/eval-workspaces/` again, with no LLM calls.

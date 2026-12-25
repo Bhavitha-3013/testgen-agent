@@ -246,6 +246,41 @@ def _avg_mut(rows: list[dict]) -> str:
     return f"{sum(scores) / len(scores):.0f}%" if scores else "n/a"
 
 
+def rescore(repo: dict, method: str, runner) -> bool:
+    """Measure the mutation score again on the tests a saved run left in its workspace.
+
+    No LLM calls: for when only mutation testing failed (e.g. a harness fix since the run).
+    """
+    path = RESULTS / f"{repo['name']}__{method}.json"
+    if not path.exists():
+        print(f"{repo['name']} / {method}: no saved result")
+        return False
+    result = json.loads(path.read_text(encoding="utf-8"))
+    ws = Path(result.get("workspace", ""))
+    if not ws.is_dir():
+        print(f"{repo['name']} / {method}: its workspace is gone ({ws}); run it again instead")
+        return False
+    if not repo.get("mutate"):
+        print(f"{repo['name']} / {method}: this repo has no mutation testing")
+        return False
+    print(f"\n######## {repo['name']} / {method}: mutation testing the saved tests ########")
+    problems = [p for p in result.get("problems", []) if not p.startswith("mutation testing failed")]
+    try:
+        stats = mutation_on_passing_tests(runner, ws, repo["mutate"])
+        stats.pop("survivors", None)
+        result["mutation"] = stats
+        print(f"=> {method}: mutation score {stats['score']}% "
+              f"({stats.get('killed', 0)}/{stats['checked']})")
+    except SandboxError as exc:
+        problems.append(f"mutation testing failed: {str(exc)[:300]}")
+        result["mutation"] = None
+        print(f"  mutation testing failed: {str(exc)[:300]}")
+    result["problems"] = problems
+    result["rescored"] = True
+    path.write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result["mutation"] is not None
+
+
 def results_table() -> str:
     rows = [json.loads(p.read_text(encoding="utf-8")) for p in sorted(RESULTS.glob("*__*.json"))]
     if not rows:
@@ -341,6 +376,9 @@ def main(argv: list[str] | None = None) -> int:
                    help="agent: skip the mutation-guided repair round")
     p.add_argument("--sandbox", choices=("auto", "docker", "local"), default="auto")
     p.add_argument("--verbose", action="store_true", help="print every agent step")
+    p.add_argument("--rescore", action="store_true",
+                   help="no LLM calls: mutation-test the tests a saved run left in its workspace "
+                        "again (after a harness fix)")
     p.add_argument("--list", action="store_true")
     p.add_argument("--table", action="store_true", help="print the results table and exit")
     args = p.parse_args(argv)
@@ -365,6 +403,23 @@ def main(argv: list[str] | None = None) -> int:
     if unknown:
         print(f"Unknown repo(s): {', '.join(unknown)}. Use --list to see them.", file=sys.stderr)
         return 2
+
+    if args.rescore:
+        try:
+            runner = make_runner("docker", warn=lambda m: print(m, file=sys.stderr))
+            runner.ensure_image()
+        except SandboxError as exc:
+            print(f"Error: {exc}", file=sys.stderr)
+            return 2
+        methods = ["baseline", "agent"] if args.method == "both" else [args.method]
+        for name in names:
+            repo = next(r for r in repos if r["name"] == name)
+            for method in methods:
+                rescore(repo, method, runner)
+        table = results_table()
+        (RESULTS / "RESULTS.md").write_text(table, encoding="utf-8")
+        print("\n" + table)
+        return 0
 
     try:
         require_key(args.provider, load_env_file())

@@ -76,7 +76,11 @@ def mutmut_config(repo_root: Path, modules: list[str]) -> str:
     lines = ["", "[mutmut]", "source_paths ="] + [f"    {r}" for r in roots]
     if others:
         lines += ["do_not_mutate ="] + [f"    {o}" for o in others]
+    # `-o pythonpath=`: a repo's pytest config may add its src/ folder to sys.path (semver's
+    # .pytest.ini has `pythonpath = src tests`); tests then import the original code instead of
+    # mutmut's mutated copy, and no mutant is ever tested.
     lines += ["pytest_add_cli_args =", "    -p", "    no:cacheprovider", "    -o", "    addopts=",
+              "    -o", "    pythonpath=",
               "pytest_add_cli_args_test_selection =", "    tests/", ""]
     return "\n".join(lines)
 
@@ -163,6 +167,8 @@ def pytest_args(test_paths: list[str], out: str, contexts: bool = False,
     return [
         *test_paths, "-q", "--tb=short", "--no-header", "-p", "no:cacheprovider",
         "--rootdir=.", "-o", "addopts=",  # ignore the repo's own pytest options (they may add conflicting flags)
+        # one test file that fails to import must not stop every other test from running
+        "--continue-on-collection-errors",
         "--json-report", f"--json-report-file={out}/report.json",
         "--json-report-omit", "log", "streams", "warnings", "keywords",
         "--cov=.",
