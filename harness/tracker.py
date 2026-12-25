@@ -39,12 +39,15 @@ class StepRecord:
 
 class Tracker:
     def __init__(self, verbose: bool = True, color: bool = True, model: str = "",
-                 max_cost_usd: float | None = None, compact: bool = False) -> None:
+                 max_cost_usd: float | None = None, compact: bool = False,
+                 max_tokens: int | None = None, free: bool = False) -> None:
         self.verbose = verbose
         self.compact = compact  # one short line per tool call (when not verbose)
         self.color = color
         self.model = model
         self.max_cost_usd = max_cost_usd
+        self.max_tokens = max_tokens  # token budget, for free providers where cost is always $0
+        self.free = free              # Groq free tier / local Ollama: every call costs $0
         self.module = ""          # label for the current unit of work (per-module costs)
         self.steps: list[StepRecord] = []
         self.started = time.monotonic()
@@ -69,7 +72,10 @@ class Tracker:
         return time.monotonic()
 
     def model_replied(self, step: int, turn: Any, t0: float) -> StepRecord:
-        cost = cost_usd(self.model, turn.input_tokens, turn.output_tokens) if self.model else None
+        if self.free:
+            cost = 0.0
+        else:
+            cost = cost_usd(self.model, turn.input_tokens, turn.output_tokens) if self.model else None
         record = StepRecord(step, turn.input_tokens, turn.output_tokens,
                             turn.text, turn.stop_reason, seconds=time.monotonic() - t0,
                             module=self.module, cost_usd=cost)
@@ -110,7 +116,23 @@ class Tracker:
     @property
     def over_budget(self) -> bool:
         total = self.total_cost_usd
-        return self.max_cost_usd is not None and total is not None and total >= self.max_cost_usd
+        if self.max_cost_usd is not None and total is not None and total >= self.max_cost_usd:
+            return True
+        return self.max_tokens is not None and self.input_tokens + self.output_tokens >= self.max_tokens
+
+    def set_budget(self, max_cost_usd: float | None, max_tokens: int | None,
+                   share: float = 1.0) -> None:
+        """Use `share` of the given limits (e.g. 0.7 keeps 30% back for a later round)."""
+        self.max_cost_usd = None if max_cost_usd is None else max_cost_usd * share
+        self.max_tokens = None if max_tokens is None else int(max_tokens * share)
+
+    def budget_text(self) -> str:
+        parts = []
+        if self.max_cost_usd is not None:
+            parts.append(f"${self.max_cost_usd:g}")
+        if self.max_tokens is not None:
+            parts.append(f"{self.max_tokens:,} tokens")
+        return " / ".join(parts) or "no limit"
 
     def cost_by_module(self) -> list[dict]:
         rows: dict[str, dict] = {}

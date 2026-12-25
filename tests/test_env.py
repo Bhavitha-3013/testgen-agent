@@ -35,3 +35,14 @@ def test_missing_gemini_key_gives_clear_error(clean_env):
 
 def test_scripted_needs_no_key(clean_env):
     env.require_key("scripted", None)
+
+
+def test_missing_groq_key_points_to_groq_console(clean_env, monkeypatch):
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    with pytest.raises(env.MissingKeyError, match="console.groq.com/keys") as err:
+        env.require_key("groq", None)
+    assert "GROQ_API_KEY=" in str(err.value)
+
+
+def test_ollama_needs_no_key(clean_env):
+    env.require_key("ollama", None)

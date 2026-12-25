@@ -10,6 +10,7 @@ Safety rules (enforced here, not trusted to the model):
 
 from __future__ import annotations
 
+import inspect
 import os
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -20,6 +21,18 @@ from harness.results import TestReport
 from harness.sandbox import LocalRunner, Runner, SandboxError
 
 MAX_READ_CHARS = 50_000
+
+# Other names models use for our parameters (seen from gpt-oss on Groq, among others).
+ARG_ALIASES: dict[str, dict[str, str]] = {
+    "list_files": {"path": "directory", "dir": "directory", "folder": "directory",
+                   "directory_path": "directory"},
+    "read_file": {"file": "path", "file_path": "path", "filename": "path", "start": "start_line",
+                  "end": "end_line", "line_start": "start_line", "line_end": "end_line"},
+    "write_test_file": {"file": "path", "file_path": "path", "filename": "path",
+                        "test_file": "path", "code": "content", "text": "content",
+                        "source": "content", "contents": "content"},
+    "run_tests": {"file": "path", "file_path": "path", "test_path": "path", "target": "path"},
+}
 MAX_OUTPUT_CHARS = 6_000
 MAX_LIST_ENTRIES = 300
 MAX_REPAIR_ATTEMPTS = 3  # a test may fail this many times after its first failure, then it's deleted
@@ -68,6 +81,10 @@ class Toolbox:
     rejected_writes: int = 0
     rejected_tests: list[tuple[str, str]] = field(default_factory=list)  # ("file::test", why)
     focus: set[str] | None = None  # source files whose coverage run_tests reports (None = all)
+    max_read_chars: int = MAX_READ_CHARS  # smaller for free tiers with tiny per-minute limits
+    default_test_file: str | None = None  # the file the current task asks for (if path is left out)
+    read_limit: int | None = None  # reads allowed before the next write (None = no limit)
+    reads_since_write: int = 0
 
     def __post_init__(self) -> None:
         self.repo_root = Path(self.repo_root).resolve()
@@ -98,20 +115,21 @@ class Toolbox:
                             "description": "Repo-relative directory. Use '.' for the repo root.",
                         }
                     },
-                    "required": ["directory"],
-                    "additionalProperties": False,
+                    "required": [],
                 },
             ),
             ToolSpec(
                 "read_file",
-                "Read a text file from the repository. Returns the content with line numbers.",
+                "Read a text file from the repository. Returns the content with line numbers. "
+                "Long files are cut off; pass start_line/end_line to read a part.",
                 {
                     "type": "object",
                     "properties": {
-                        "path": {"type": "string", "description": "Repo-relative file path."}
+                        "path": {"type": "string", "description": "Repo-relative file path."},
+                        "start_line": {"type": "integer", "description": "Optional first line (1-based)."},
+                        "end_line": {"type": "integer", "description": "Optional last line."},
                     },
                     "required": ["path"],
-                    "additionalProperties": False,
                 },
             ),
             ToolSpec(
@@ -125,12 +143,12 @@ class Toolbox:
                     "properties": {
                         "path": {
                             "type": "string",
-                            "description": "Repo-relative path, e.g. tests/test_calculator.py",
+                            "description": "Repo-relative path, e.g. tests/test_calculator.py "
+                                           "(defaults to the file named in your task)",
                         },
                         "content": {"type": "string", "description": "Full file content."},
                     },
-                    "required": ["path", "content"],
-                    "additionalProperties": False,
+                    "required": ["content"],
                 },
             ),
             ToolSpec(
@@ -146,19 +164,47 @@ class Toolbox:
                             "description": "Repo-relative test file or directory, e.g. tests/",
                         }
                     },
-                    "required": ["path"],
-                    "additionalProperties": False,
+                    "required": [],
                 },
             ),
         ]
 
     # ---- dispatch ----------------------------------------------------------
+    def normalize_arguments(self, name: str, arguments: Any) -> dict[str, Any]:
+        """Forgive common slips: other names for a parameter (file_path for path), and extra
+        parameters the tool doesn't have (depth, recursive), which are dropped."""
+        if not isinstance(arguments, dict):
+            return {}
+        aliases = ARG_ALIASES.get(name, {})
+        allowed = set(inspect.signature(self._impls[name]).parameters)
+        out: dict[str, Any] = {}
+        for key, value in arguments.items():
+            key = aliases.get(key, key)
+            if key in allowed and key not in out:
+                out[key] = value
+        return out
+
     def execute(self, call_id: str, name: str, arguments: dict[str, Any]) -> ToolResult:
         impl = self._impls.get(name)
         if impl is None:
-            return ToolResult(call_id, name, f"Unknown tool '{name}'.", is_error=True)
+            return ToolResult(call_id, name, f"Unknown tool '{name}'. Tools: "
+                              f"{', '.join(self._impls)}.", is_error=True)
+        if isinstance(arguments, dict) and "__invalid_json__" in arguments:
+            return ToolResult(call_id, name, "The arguments were not valid JSON (often because the "
+                              "reply was cut off). Call the tool again; if you were writing a file, "
+                              "write fewer tests per file.", is_error=True)
+        arguments = self.normalize_arguments(name, arguments)
+        if name in ("list_files", "read_file") and self.read_limit is not None:
+            if self.reads_since_write >= self.read_limit:
+                return ToolResult(call_id, name, "Read limit reached: the code you need is in your "
+                                  "task. Write the test file now with write_test_file; you can read "
+                                  "more after that.", is_error=True)
+            self.reads_since_write += 1
         try:
-            return ToolResult(call_id, name, impl(**arguments))
+            result = ToolResult(call_id, name, impl(**arguments))
+            if name == "write_test_file":
+                self.reads_since_write = 0
+            return result
         except ToolError as exc:
             return ToolResult(call_id, name, f"Error: {exc}", is_error=True)
         except TypeError as exc:  # wrong / missing arguments from the model
@@ -178,7 +224,7 @@ class Toolbox:
 
     # ---- tools -------------------------------------------------------------
     def list_files(self, directory: str = ".") -> str:
-        base = self._resolve(directory)
+        base = self._resolve(directory if isinstance(directory, str) and directory.strip() else ".")
         if not base.is_dir():
             raise ToolError(f"'{directory}' is not a directory")
         entries: list[str] = []
@@ -193,7 +239,8 @@ class Toolbox:
                     return "\n".join(entries)
         return "\n".join(entries) if entries else "(no files)"
 
-    def read_file(self, path: str) -> str:
+    def read_file(self, path: str, start_line: int | None = None,
+                  end_line: int | None = None) -> str:
         target = self._resolve(path)
         if not target.is_file():
             raise ToolError(f"file '{path}' does not exist")
@@ -201,12 +248,27 @@ class Toolbox:
             text = target.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             raise ToolError(f"'{path}' is not a UTF-8 text file") from None
-        if len(text) > MAX_READ_CHARS:
-            text = text[:MAX_READ_CHARS] + f"\n... [file truncated at {MAX_READ_CHARS} chars]"
-        numbered = "\n".join(f"{i:4d} | {line}" for i, line in enumerate(text.splitlines(), 1))
-        return numbered or "(empty file)"
+        lines = text.splitlines()
+        first = max(1, int(start_line or 1))
+        last = min(len(lines), int(end_line or len(lines)))
+        out: list[str] = []
+        size = 0
+        for i in range(first, last + 1):
+            row = f"{i:4d} | {lines[i - 1]}"
+            if size + len(row) > self.max_read_chars:
+                out.append(f"... [stopped at line {i - 1} of {len(lines)} to save tokens; "
+                           f"read_file with start_line={i} to see more]")
+                break
+            out.append(row)
+            size += len(row) + 1
+        return "\n".join(out) or "(empty file)"
 
-    def write_test_file(self, path: str, content: str) -> str:
+    def write_test_file(self, path: str | None = None, content: str | None = None) -> str:
+        if not isinstance(content, str) or not content.strip():
+            raise ToolError("write_test_file needs `content`: the full text of the test file")
+        path = path or self.default_test_file
+        if not path:
+            raise ToolError("write_test_file needs `path`, e.g. tests/test_module.py")
         target = self._resolve(path)
         rel = self._rel(target)
         if not rel.startswith("tests/"):
@@ -243,7 +305,7 @@ class Toolbox:
         return f"Wrote {rel} ({len(tests) - len(issues)} tests).{note}"
 
     def run_tests(self, path: str = "tests/") -> str:
-        target = self._resolve(path)
+        target = self._resolve(path or "tests/")
         if not target.exists():
             raise ToolError(f"'{path}' does not exist")
         try:

@@ -51,3 +51,25 @@ def test_provider_exception_ends_run_cleanly(repo):
 def test_build_task_mentions_function():
     assert "`divide`" in build_task("calculator.py:divide")
     assert "`calculator.py`" in build_task("calculator.py:divide")
+
+
+def test_model_is_reminded_to_write_before_steps_run_out(repo):
+    looping = [LLMTurn("", [ToolCall(f"c{i}", "list_files", {"directory": "."})], stop_reason="tool_use")
+               for i in range(10)]
+    provider = ScriptedProvider(looping)
+    run_agent(provider, Toolbox(repo), "task", max_steps=6)
+    contents = [batch[0].content for batch in provider.received]
+    assert not any("REMINDER" in c for c in contents[:2])
+    assert all("REMINDER" in c for c in contents[3:5])
+
+
+def test_fatal_provider_errors_stop_everything(repo):
+    import pytest
+    from harness.providers.base import FatalProviderError
+
+    class Fatal(ScriptedProvider):
+        def next_turn(self):
+            raise FatalProviderError("context too small")
+
+    with pytest.raises(FatalProviderError):
+        run_agent(Fatal([]), Toolbox(repo), "task")

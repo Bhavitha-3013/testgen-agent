@@ -16,7 +16,7 @@ def test_keeps_only_passing_tests_that_add_coverage(repo):
                         "        divide(1, 0)\n\n"                                        # new branch
                         "def test_wrong():\n    assert divide(1, 2) == 0.6\n")            # failing
 
-    result = curate(box)
+    result = curate(box, prune_redundant=True)
 
     assert sorted(result.kept) == ["tests/test_new.py::test_divide", "tests/test_new.py::test_divide_zero"]
     reasons = dict(result.removed)
@@ -32,7 +32,7 @@ def test_no_existing_tests_means_zero_before(repo):
     box = Toolbox(repo)
     box.write_test_file("tests/test_calc.py",
                         "from calculator import add\n\ndef test_add():\n    assert add(1, 2) == 3\n")
-    result = curate(box)
+    result = curate(box, prune_redundant=True)
     assert result.coverage_before == 0
     assert result.coverage_after > 0
     assert result.kept == ["tests/test_calc.py::test_add"]
@@ -42,6 +42,27 @@ def test_all_redundant_or_failing_file_is_deleted(repo):
     box = Toolbox(repo)
     box.write_test_file("tests/test_bad.py",
                         "from calculator import add\n\ndef test_wrong():\n    assert add(1, 2) == 4\n")
-    result = curate(box)
+    result = curate(box, prune_redundant=True)
     assert not (repo / "tests" / "test_bad.py").exists()
     assert result.kept == [] and box.files_written == []
+
+
+def test_default_keeps_passing_tests_that_overlap(repo):
+    box = Toolbox(repo)
+    box.write_test_file("tests/test_new.py",
+                        "from calculator import divide\n\n"
+                        "def test_divide():\n    assert divide(9, 3) == 3\n\n"
+                        "def test_divide_negative():\n    assert divide(-9, 3) == -3\n\n"
+                        "def test_wrong():\n    assert divide(1, 2) == 0.6\n")
+    result = curate(box)
+    assert sorted(result.kept) == ["tests/test_new.py::test_divide", "tests/test_new.py::test_divide_negative"]
+    assert [r[0] for r in result.removed] == ["tests/test_new.py::test_wrong"]
+
+
+def test_protected_and_older_tests_both_kept(repo):
+    box = Toolbox(repo)
+    box.write_test_file("tests/test_a.py", "from calculator import add\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+    box.write_test_file("tests/test_a_mutants.py",
+                        "from calculator import add\n\ndef test_add_exact():\n    assert add(2, 3) == 5\n")
+    result = curate(box, protect={"tests/test_a_mutants.py"})
+    assert len(result.kept) == 2

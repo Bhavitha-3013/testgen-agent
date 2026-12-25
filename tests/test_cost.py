@@ -41,3 +41,14 @@ def test_cost_per_module_and_budget_stop(repo, monkeypatch):
     assert round(tracker.total_cost_usd, 2) == 0.56
     table = tracker.cost_table()
     assert "TOTAL" in table and "0.5600" in table
+
+
+def test_free_provider_costs_zero_and_stops_on_token_budget():
+    tracker = Tracker(verbose=False, model="openai/gpt-oss-120b", free=True, max_tokens=5000)
+    tracker.model_replied(1, LLMTurn("", input_tokens=3000, output_tokens=500), 0.0)
+    assert tracker.total_cost_usd == 0.0 and not tracker.over_budget
+    tracker.model_replied(2, LLMTurn("", input_tokens=1200, output_tokens=400), 0.0)
+    assert tracker.over_budget                       # 5,100 tokens >= 5,000
+    tracker.set_budget(None, 10_000, share=0.7)      # 30% held back for the mutant round
+    assert tracker.max_tokens == 7000 and not tracker.over_budget
+    assert "7,000 tokens" in tracker.budget_text()

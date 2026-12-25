@@ -80,3 +80,15 @@ def test_modules_missing_from_report_count_as_untested(repo):
     plans = find_untested(TestReport(exit_code=5), repo, expected=["calculator.py"])
     assert plans[0].module == "calculator.py"
     assert "divide" in {t.qualname for t in plans[0].targets}
+
+
+def test_context_drops_helpers_before_targets(tmp_path):
+    from harness.context import Target, build_context
+    helper = "def helper(x):\n" + "".join(f"    x += {i}\n" for i in range(30)) + "    return x\n"
+    (tmp_path / "m.py").write_text(helper + "\n\ndef target(x):\n    return helper(x) * 2\n")
+    start = len(helper.splitlines()) + 3
+    target = Target("m.py", "target", start, start + 1, [start + 1])
+    assert "called function `helper`" in build_context(tmp_path, [target])
+    small = build_context(tmp_path, [target], max_chars=300)
+    assert "TARGET `target`" in small and "called function `helper`" not in small
+    assert "helper code left out" in small

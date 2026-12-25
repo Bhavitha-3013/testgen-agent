@@ -115,3 +115,52 @@ def test_bad_tests_are_dropped_and_good_ones_kept(repo):
     text = (repo / "tests" / "test_mix.py").read_text()
     assert "test_good" in text and "test_lazy" not in text
     assert box.rejected_tests == [("tests/test_mix.py::test_lazy", "no assertions")]
+
+
+def test_read_file_parts_and_limit(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "big.py").write_text("".join(f"x{i} = {i}\n" for i in range(1, 401)))
+    tb = Toolbox(tmp_path, max_read_chars=200)
+    out = tb.read_file("big.py")
+    assert out.startswith("   1 | x1 = 1") and "read_file with start_line=" in out
+    assert len(out) < 400
+    part = tb.read_file("big.py", start_line=300, end_line=302)
+    assert part.splitlines() == [" 300 | x300 = 300", " 301 | x301 = 301", " 302 | x302 = 302"]
+
+
+def test_list_files_with_empty_directory_lists_the_root(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("")
+    assert "a.py" in Toolbox(tmp_path).list_files("")
+
+
+def test_tool_arguments_are_forgiving(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = Toolbox(tmp_path)
+    r = tb.execute("1", "list_files", {"path": ".", "depth": 2})       # gpt-oss's guess
+    assert not r.is_error and "a.py" in r.content
+    r = tb.execute("2", "read_file", {"file_path": "a.py"})
+    assert not r.is_error and "x = 1" in r.content
+    tb.default_test_file = "tests/test_a.py"
+    r = tb.execute("3", "write_test_file",
+                   {"content": "from a import x\n\ndef test_x():\n    assert x == 1\n"})
+    assert not r.is_error and (tmp_path / "tests" / "test_a.py").exists()
+    r = tb.execute("4", "write_test_file", {"__invalid_json__": '{"path": "tests/'})
+    assert r.is_error and "not valid JSON" in r.content
+    r = tb.execute("5", "write_test_file", {"path": "tests/test_b.py"})
+    assert r.is_error and "content" in r.content
+
+
+def test_read_limit_until_the_next_write(tmp_path):
+    from harness.tools import Toolbox
+    (tmp_path / "a.py").write_text("x = 1\n")
+    tb = Toolbox(tmp_path)
+    tb.read_limit = 2
+    assert not tb.execute("1", "read_file", {"path": "a.py"}).is_error
+    assert not tb.execute("2", "list_files", {}).is_error
+    blocked = tb.execute("3", "read_file", {"path": "a.py"})
+    assert blocked.is_error and "write_test_file" in blocked.content
+    tb.execute("4", "write_test_file", {"path": "tests/test_a.py",
+                                        "content": "from a import x\n\ndef test_x():\n    assert x == 1\n"})
+    assert not tb.execute("5", "read_file", {"path": "a.py"}).is_error      # allowed again

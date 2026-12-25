@@ -169,8 +169,12 @@ def _called_names(node: ast.AST) -> tuple[set[str], set[str]]:
     return plain, methods
 
 
-def build_context(repo_root: Path, targets: list[Target]) -> str:
-    """One context block for several functions of the same module."""
+def build_context(repo_root: Path, targets: list[Target], max_chars: int = MAX_CONTEXT_CHARS) -> str:
+    """One context block for several functions of the same module.
+
+    If it is longer than max_chars, helper code (__init__s and called functions) is dropped
+    first, newest first, so the target functions themselves stay.
+    """
     module = targets[0].module
     source = (repo_root / module).read_text(encoding="utf-8")
     lines = source.splitlines()
@@ -185,12 +189,15 @@ def build_context(repo_root: Path, targets: list[Target]) -> str:
         parts.append("Imports:\n" + "\n".join(ast.get_source_segment(source, n) or "" for n in imports))
 
     shown: set[tuple[int, int]] = set()
+    extras: list[int] = []  # indexes in parts of helper code that may be dropped
 
     def show(title: str, node, mark=frozenset(), limit=None) -> None:
         span = (_start(node), node.end_lineno)
         if span in shown:
             return
         shown.add(span)
+        if limit is not None:
+            extras.append(len(parts))
         parts.append(f"{title}:\n{_segment(lines, span[0], span[1], mark, limit)}")
 
     for t in targets:
@@ -220,6 +227,7 @@ def build_context(repo_root: Path, targets: list[Target]) -> str:
             elif name in classes and name != cls_name:
                 c = classes[name]
                 init = next((n for n in c.body if isinstance(n, FuncNode) and n.name == "__init__"), None)
+                extras.append(len(parts))
                 parts.append(f"called class `{name}`: {lines[c.lineno - 1].strip()}")
                 if init is not None:
                     show(f"`{name}.__init__`", init, limit=MAX_CALLEE_LINES)
@@ -229,7 +237,13 @@ def build_context(repo_root: Path, targets: list[Target]) -> str:
                 if m is not None and f"{cls.name}.{name}" != t.qualname:
                     show(f"called method `{cls.name}.{name}`", m, limit=MAX_CALLEE_LINES)
 
-    text = "\n\n".join(parts)
-    if len(text) > MAX_CONTEXT_CHARS:
-        text = text[:MAX_CONTEXT_CHARS] + "\n... (context truncated; use read_file if you need more)"
+    dropped = False
+    while len("\n\n".join(p for p in parts if p)) > max_chars and extras:
+        parts[extras.pop()] = ""
+        dropped = True
+    text = "\n\n".join(p for p in parts if p)
+    if dropped:
+        text += "\n\n(helper code left out to save tokens; read_file with start_line/end_line if needed)"
+    if len(text) > max_chars:
+        text = text[:max_chars] + "\n... (context truncated; use read_file if you need more)"
     return text

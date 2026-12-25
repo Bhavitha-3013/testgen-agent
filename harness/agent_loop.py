@@ -11,11 +11,12 @@ from __future__ import annotations
 import time
 from dataclasses import dataclass, field
 
-from harness.providers.base import LLMProvider
+from harness.providers.base import FatalProviderError, LLMProvider
 from harness.tools import Toolbox
 from harness.tracker import Tracker
 
 DEFAULT_MAX_STEPS = 15
+WRITE_REMINDER_STEPS = 3  # remind the model to write its test file when this few steps are left
 
 SYSTEM_PROMPT = """\
 You are TestPilot, an agent that writes pytest unit tests for Python code.
@@ -38,7 +39,12 @@ Work like this:
 Rules:
 - Never try to modify source files. You can only write inside tests/.
 - Import the code under test the way the repository is laid out (the repo root is on sys.path).
-- Every test must assert something meaningful about behaviour: normal cases, edge cases and errors.
+- Every test must check behaviour precisely enough to catch a bug:
+  * assert the EXACT result (`assert f(3) == 7`), not just its type, truthiness or `is not None`;
+  * test boundaries: 0, 1, -1, empty, one item, the exact value where a condition flips
+    (if code says `x > 10`, test 10 and 11);
+  * for errors, use `pytest.raises(ErrorType, match="part of the message")`;
+  * check every part of the result that the code sets (all dict keys, list order, side effects).
   No `assert True`, no tests without assertions.
 - Keep tests small, independent and deterministic.
 - Tests run in a sandbox: the repository is read-only and there is no network. If code needs to
@@ -100,14 +106,18 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
                            None if last is None else last.ok, error,
                            None if last is None else last.summary())
 
+    files_at_start = len(toolbox.files_written)
+    toolbox.reads_since_write = 0
     for step in range(1, max_steps + 1):
         if tracker.over_budget:
-            res = result("budget", step - 1, error=f"stopped: reached --max-cost ${tracker.max_cost_usd}")
+            res = result("budget", step - 1, error=f"stopped: reached the budget ({tracker.budget_text()})")
             tracker.run_finished(res)
             return res
         t0 = tracker.step_started(step, max_steps)
         try:
             turn = provider.next_turn()
+        except FatalProviderError:
+            raise
         except Exception as exc:  # network / auth / rate-limit errors end the run cleanly
             res = result("error", step, error=provider.describe_error(exc))
             tracker.run_finished(res)
@@ -127,6 +137,11 @@ def run_agent(provider: LLMProvider, toolbox: Toolbox, task: str,
             tool_result = toolbox.execute(call.id, call.name, call.arguments)
             tracker.tool_ran(record, call, tool_result, time.monotonic() - t_tool)
             results.append(tool_result)
+        left = max_steps - step
+        if results and left <= WRITE_REMINDER_STEPS and len(toolbox.files_written) == files_at_start:
+            # small models can spend every step reading; a test file is the point of the run
+            results[-1].content += (f"\n\nREMINDER: only {left} step(s) left and no test file "
+                                    "has been written yet. Call write_test_file now.")
         provider.add_tool_results(results)
 
     res = result("max_steps", max_steps, error=f"stopped after {max_steps} steps")

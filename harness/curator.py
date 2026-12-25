@@ -3,8 +3,10 @@
 After the agent finishes, the harness (not the model) decides what stays:
   1. Run every test once, recording which test covered which lines.
   2. Delete the agent's tests that still fail. No failing tests are left behind.
-  3. Greedily keep the agent's passing tests that cover lines nothing else covers yet.
-     A passing test that adds no new coverage is deleted as redundant.
+  3. Optional (prune_redundant=True, `--prune-redundant`): greedily keep only passing tests that
+     cover lines nothing else covers yet. Off by default: evaluation showed that tests covering
+     the same lines with different inputs catch different bugs, so pruning them lowered the
+     mutation score.
   4. Run everything again to confirm, and report coverage before -> after.
 
 Tests that existed before the run are never touched.
@@ -43,7 +45,9 @@ def _key(file: str, test: str) -> str:
     return f"{file}::{test}" if test else file
 
 
-def curate(toolbox: Toolbox) -> CurationResult:
+def curate(toolbox: Toolbox, protect: set[str] = frozenset(),
+           prune_redundant: bool = False) -> CurationResult:
+    """`protect`: files whose passing tests are always kept (e.g. tests written to catch mutants)."""
     root, runner = toolbox.repo_root, toolbox.runner
     new_files = [f for f in toolbox.files_written if (root / f).exists()]
     removed: list[tuple[str, str]] = list(toolbox.removed)
@@ -89,6 +93,12 @@ def curate(toolbox: Toolbox) -> CurationResult:
     # --- 2. greedy: keep tests that add coverage ----------------------------
     candidates = {k: v for k, v in lines_by_test.items() if is_new(k) and k not in failing}
     kept: list[str] = []
+    for key in sorted(candidates):
+        if not prune_redundant or key.split("::", 1)[0] in protect:
+            kept.append(key)
+            covered |= candidates[key] | import_time
+    for key in kept:
+        del candidates[key]
     while candidates:
         # most new lines wins; ties go to the test that comes first by name
         best = min(candidates, key=lambda k: (-len(candidates[k] - covered), k))

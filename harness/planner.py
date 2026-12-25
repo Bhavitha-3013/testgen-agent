@@ -21,10 +21,12 @@ from harness.workspace import ALWAYS_SKIP, NON_SOURCE_DIRS, NON_SOURCE_FILES, TE
 
 DEFAULT_BATCH_SIZE = 5        # functions per conversation
 DEFAULT_STEPS_PER_BATCH = 12
+READS_BEFORE_WRITE = 2  # the prompt has the code; models still tend to read file after file
 
 TASK = """\
 Write pytest unit tests for the functions below from `{module}`. They are not fully covered yet:
-focus on the lines marked >>.
+focus on the lines marked >>. For every `if`, comparison and arithmetic, add a test whose exact
+expected value would change if that line were slightly wrong (e.g. `<` instead of `<=`).
 
 Write them to the NEW file `{test_file}` with write_test_file, then run it with run_tests.
 All the code you need is below; use read_file only if something is missing.
@@ -99,21 +101,30 @@ def run_planned(provider: LLMProvider, toolbox: Toolbox, tracker: Tracker,
         log("Nothing to do: no untested functions were found.")
 
     result = PlanResult(baseline, skipped, plans)
+    # Round-robin over modules: every module gets its first batch before any module gets a
+    # second, so a cost limit can't leave whole modules untested.
+    queue = []
     for plan in plans:
         batches = [plan.targets[i:i + batch_size] for i in range(0, len(plan.targets), batch_size)]
-        for index, batch in enumerate(batches, 1):
-            if tracker.over_budget:
-                result.stopped_for_budget = True
-                log(f"Stopping: reached the cost limit (${tracker.max_cost_usd}).")
-                toolbox.focus = None
-                return result
-            tracker.module = plan.module
-            toolbox.focus = {plan.module}
-            test_file = _test_file_for(plan.module, index, toolbox)
-            names = ", ".join(t.qualname for t in batch)
-            log(f"\n=== {plan.module} ({index}/{len(batches)}): {names}")
-            task = TASK.format(module=plan.module, test_file=test_file,
-                               context=build_context(root, batch))
-            result.runs.append((plan.module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
+        queue += [(index, plan.module, batch, len(batches)) for index, batch in enumerate(batches, 1)]
+    queue.sort(key=lambda item: item[0])  # stable: keeps the module order within each round
+    for index, module, batch, count in queue:
+        if tracker.over_budget:
+            result.stopped_for_budget = True
+            log(f"Stopping: reached the budget ({tracker.budget_text()}).")
+            toolbox.focus = None
+            toolbox.read_limit = None
+            return result
+        tracker.module = module
+        toolbox.focus = {module}
+        toolbox.read_limit = READS_BEFORE_WRITE
+        test_file = _test_file_for(module, index, toolbox)
+        toolbox.default_test_file = test_file
+        names = ", ".join(t.qualname for t in batch)
+        log(f"\n=== {module} ({index}/{count}): {names}")
+        task = TASK.format(module=module, test_file=test_file, context=build_context(
+            root, batch, **({"max_chars": provider.max_context_chars} if provider.max_context_chars else {})))
+        result.runs.append((module, run_agent(provider, toolbox, task, steps_per_batch, tracker)))
     toolbox.focus = None
+    toolbox.read_limit = None
     return result

@@ -54,7 +54,7 @@ def test_baseline_and_agent_results(eval_env):
     agent = run_eval.run_method("agent", repo, FakeLLM(), runner, 0.25, False, False)
 
     assert base["pass_rate"] < 100 and base["failed"] >= 1       # one-shot tests aren't checked
-    assert agent["pass_rate"] == 100 and agent["tests"] == 2
+    assert agent["pass_rate"] == 100 and agent["tests"] == 4   # 2 files x 2 tests, all kept
     assert agent["coverage"] > 0
     assert base["llm_calls"] == 2                                  # one call per module
     assert base["cost_usd"] == pytest.approx(2 * (1000 * 0.30 + 200 * 2.50) / 1e6)
@@ -85,3 +85,73 @@ def test_failed_repo_is_flagged_not_averaged(eval_env):
     assert "Not counted in the averages" in table and "bad / agent: error" in table
     assert "(1 repos, averages)" in table          # only 'good' is averaged
     assert "same 1 repos" in table
+
+
+class OtherModelLLM(FakeLLM):
+    model = "openai/gpt-oss-120b"
+
+
+def test_table_shows_models_and_skips_mixed_comparisons(eval_env):
+    runner = LocalRunner()
+    repo = {"name": "practice", "tag": "local", "mutate": []}
+    run_eval.run_method("baseline", repo, FakeLLM(), runner, 0.25, False, False)
+    run_eval.run_method("agent", repo, OtherModelLLM(), runner, 0.25, False, False)
+    table = run_eval.results_table()
+    assert "## Results (gemini-3.5-flash-lite, openai/gpt-oss-120b)" in table
+    assert "| practice | agent | openai/gpt-oss-120b |" in table
+    assert "Not compared" in table and "averages" not in table.split("Not compared")[1].split("\n")[0]
+    assert "(1 repos, averages)" not in table
+
+
+def test_averages_are_per_model(eval_env):
+    runner = LocalRunner()
+    for name, llm in (("one", FakeLLM()), ("two", OtherModelLLM())):
+        repo = {"name": name, "tag": "x", "mutate": []}
+        for method in ("baseline", "agent"):
+            run_eval.run_method(method, repo, llm, runner, 0.25, False, False)
+    table = run_eval.results_table()
+    assert "### gemini-3.5-flash-lite" in table and "### openai/gpt-oss-120b" in table
+    assert "(2 repos, averages)" not in table and table.count("(1 repos, averages)") == 4
+
+
+class PaywallLLM(FakeLLM):
+    def next_turn(self):
+        raise RuntimeError("APIStatusError: Error code: 402 - You need a subscription to access this API.")
+
+
+def test_paid_plan_error_is_named_and_stops_the_eval(eval_env, monkeypatch):
+    repo = {"name": "pay", "tag": "x", "mutate": []}
+    r = run_eval.run_method("baseline", repo, PaywallLLM(), LocalRunner(), 0.25, False, False)
+    assert "HTTP 402" in r["problems"][0] and "rate limit" not in r["problems"][0]
+
+    ran = []
+    monkeypatch.setattr(run_eval, "load_repos", lambda: [repo, {"name": "two", "tag": "x", "mutate": []}])
+    monkeypatch.setattr(run_eval, "make_provider", lambda *a: PaywallLLM())
+    monkeypatch.setattr(run_eval, "make_runner", lambda *a, **k: LocalRunner())
+    monkeypatch.setattr(run_eval, "require_key", lambda *a: None)
+    real = run_eval.run_method
+    monkeypatch.setattr(run_eval, "run_method", lambda m, repo, *a, **k: ran.append(repo["name"]) or real(m, repo, *a, **k))
+    assert run_eval.main(["all", "--provider", "scripted"]) == 2
+    assert ran == ["pay"]                     # stopped after the first refused call
+
+
+def test_a_run_with_no_working_call_keeps_the_earlier_result(eval_env):
+    repo = {"name": "keep", "tag": "x", "mutate": []}
+    run_eval.run_method("baseline", repo, FakeLLM(), LocalRunner(), 0.25, False, False)
+    run_eval.run_method("baseline", repo, PaywallLLM(), LocalRunner(), 0.25, False, False)
+    saved = json.loads((eval_env / "results" / "keep__baseline.json").read_text())
+    assert saved["status"] == "ok" and saved["llm_calls"] > 0
+    assert (eval_env / "results" / "keep__baseline.failed.txt").exists()
+    assert "| keep | baseline |" in run_eval.results_table()
+
+
+def test_mutant_round_skips_the_scored_modules(eval_env, monkeypatch):
+    from harness.mutants import MutantRound
+    seen = []
+    monkeypatch.setattr(run_eval, "DockerRunner", LocalRunner)      # pretend Docker is there
+    monkeypatch.setattr(run_eval, "kill_mutants",
+                        lambda provider, toolbox, tracker, modules: seen.append(modules) or MutantRound())
+    repo = {"name": "practice", "tag": "local", "mutate": ["calculator.py"]}
+    r = run_eval.run_method("agent", repo, FakeLLM(), LocalRunner(), 0.25, False, False)
+    assert seen and "calculator.py" not in seen[0]
+    assert r["mutant_round"]["held_out"] == ["calculator.py"]

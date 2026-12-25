@@ -3,7 +3,7 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 5 done (evaluation harness).** Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
+> Status: **Week 5 done (evaluation harness).** TestPilot 70% vs one-shot baseline 63% mutation score on 3 repos (one run each). Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
 > Week 4: It finds untested functions with `ast` + coverage, sends the model only
 > the code it needs, runs tests in a locked-down Docker container, keeps only tests that pass **and**
 > add coverage, and prints the cost per module in $ and ₹. Evals come in Week 5.
@@ -34,6 +34,11 @@ tools and logging are hand-built, with no LangChain or CrewAI, so every step is 
 
 Without `--target`, TestPilot plans the work itself instead of letting the model read whole files:
 
+0. **Draft first** (`harness/draft.py`): each module that isn't fully covered gets one one-shot
+   call ("write a complete test file"). The quality filter drops tests that can't catch bugs and
+   the harness deletes the ones that fail. In evaluation a single call like this got more tests
+   and a higher mutation score than the agent's whole budget, so the agent now builds on it.
+   `--no-draft` turns this off.
 1. Runs the existing tests once to get a coverage baseline.
 2. Uses Python's `ast` module to map uncovered lines to the functions they belong to.
 3. For each module, in batches of 5 functions, starts a fresh short conversation whose prompt
@@ -49,6 +54,57 @@ rupees, and the JSON log in `runs/` has per-call and per-module costs. `--max-co
 run when it has spent $0.25. Prices live in `harness/pricing.py`; override them with
 `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`, and the rupee rate with `USD_TO_INR`, in `.env`.
 
+## Results
+
+Groq free tier, `openai/gpt-oss-120b`, December 2026. Each repo started from scratch (its own
+tests removed); coverage and mutation score are measured on the selected modules only.
+
+| Repo | Method | Mutation score (killed/checked) | Coverage | Tests | Pass rate |
+|---|---|---:|---:|---:|---:|
+| inflection | baseline | 58% (247/425) | 99% | 10 | 90% |
+| inflection | TestPilot | 58% (248/425) | 99% | 79 | 100% |
+| tinydb | baseline | 71% (45/63) | 86% | 78 | 80% |
+| tinydb | TestPilot | **82%** (52/63) | 83% | 90 | 100% |
+| semver | baseline | 60% (391/647) | 92% | 49 | 80% |
+| semver | TestPilot | **68%** (443/647) | 87% | 58 | 100% |
+| **Average** | baseline | 63% | 92% | 137 in total | 83% |
+| **Average** | TestPilot | **70%** | 90% | 227 in total | **100%** |
+
+Mutation score = share of small injected bugs (mutmut) that make at least one test fail. It shows
+whether tests check behaviour, not just run lines. For the baseline, failing tests are left out
+before mutation testing (mutmut needs a passing suite).
+
+What this does and doesn't show:
+
+- TestPilot caught more injected bugs on tinydb (+11 points) and semver (+8). inflection is a tie.
+- Every TestPilot test passes; 17% of the baseline's tests fail.
+- Coverage is slightly **lower** for TestPilot (90% vs 92% on average): its clean-up deletes tests
+  that fail or add nothing, and some of those covered lines.
+- Each number is from **one run**. The one-shot baseline varies a lot between runs, so small
+  differences may not hold.
+- The three repos were run on slightly different versions of TestPilot while it was being fixed
+  (split prompts for big files, the hold-out rule, the mutmut fix). semver was scored again
+  afterwards with `--rescore` (no new LLM calls), and its TestPilot tests were made before the fix
+  that keeps one broken test file from stopping the clean-up.
+- The mutant round is **held out** from the scored modules, so it did not raise these scores.
+- Two more repos in `evals/repos.json` (parse, schedule) have no valid run yet.
+
+An earlier run with Gemini 3.5 Flash-Lite (before draft-first and mutation-guided repair) gave
+54% vs 56% mutation score, which is what led to the draft-first design.
+
+### Mutation-guided repair (`harness/mutants.py`)
+
+After the normal run, mutmut (in Docker) makes small changes to each module, and up to 8 changes
+that no test notices are shown to the agent as diffs. It writes a `tests/test_<module>_mutants.py`
+with tests that pass on the real code and fail on the changed code. The prompts also ask for exact
+expected values, boundary cases (`x > 10` -> test 10 and 11) and `pytest.raises(..., match=...)`.
+
+In the eval, the modules the mutation score is measured on are **held out**: the mutant round only
+works on the other modules, so it can't raise the reported score directly (showing the agent the
+exact mutants it is graded on would inflate it). On a repo whose only module is scored
+(inflection) the round has nothing to do. Score gains in the eval come from the draft,
+gap-filling and clean-up. Turn the round off with `--no-kill-mutants`.
+
 ### Evaluation (`evals/run_eval.py`)
 
 Five small, dependency-free open-source repos, pinned to release tags (`evals/repos.json`):
@@ -56,7 +112,8 @@ tinydb, inflection, semver, parse, schedule. Each repo is tested **from scratch*
 removed) by two methods on the same modules:
 
 - **baseline**: ask the LLM once per module (whole file in, test file out); no tools, no runs, no repair
-- **agent**: TestPilot (planner, minimal context, sandboxed runs, self-repair, quality filters)
+- **agent**: TestPilot (one-shot draft, then planner, minimal context, sandboxed runs, self-repair,
+  quality filters, mutant round); `--no-draft` for the agent without the draft
 
 Measured: coverage, number of tests, pass rate, mutation score (`mutmut`, run inside the Docker
 sandbox on a few modules), LLM calls, cost in $ and ₹, and time. Each repo has a cost cap
@@ -66,7 +123,10 @@ sandbox on a few modules), LLM calls, cost in $ and ₹, and time. Each repo has
 python evals/run_eval.py --list
 python evals/run_eval.py tinydb --provider gemini     # one repo at a time
 python evals/run_eval.py all --provider gemini        # all five
+python evals/run_eval.py inflection --provider groq   # free (one repo per day on Groq's free tier)
 python evals/run_eval.py --table                      # rebuild evals/results/RESULTS.md
+python evals/run_eval.py semver --rescore             # mutation-test a saved run's tests again, no LLM calls
+python cli.py ../tinydb --from-scratch --provider gemini --kill-mutants   # single run with the mutant round
 ```
 
 ### Quality control (`harness/quality.py`, `harness/curator.py`)
@@ -77,9 +137,11 @@ The harness, not the prompt, decides which tests survive:
    (`assert True`, `assert x == x`), or only checks mocks. The model gets the reasons and rewrites it.
 2. **Self-repair, max 3 attempts:** failures go back to the model with the exact error. A test that
    fails a 4th time is deleted automatically.
-3. **Keep only useful tests:** after the agent finishes, every test runs once with per-test coverage
-   (`--cov-context=test`). Failing tests are deleted, then a greedy pass keeps each test only if it
-   covers lines nothing else covers. Tests that existed before the run are never modified.
+3. **Delete what still fails:** after the agent finishes, every test runs once; failing tests are
+   deleted. Passing tests are kept even when they cover the same lines as another test, because
+   different inputs catch different bugs (pruning them lowered the mutation score in evaluation).
+   `--prune-redundant` restores the old "must add new line coverage" rule, using per-test
+   coverage (`--cov-context=test`). Tests that existed before the run are never modified.
 4. A final run confirms nothing fails and prints `Coverage: 0% -> 85%`.
 
 ### The sandbox (`harness/sandbox.py`)
@@ -95,8 +157,24 @@ Generated tests are untrusted code, so they run in a throwaway Docker container:
 `--sandbox auto` (the default) falls back to running pytest locally and prints a warning.
 
 The loop talks to models through a small provider interface (`harness/providers/base.py`),
-so the same loop runs on Claude, OpenAI or Gemini. A `scripted` provider replays a fixed
-list of tool calls, for working on the loop with no API key and no cost.
+so the same loop runs on Claude, OpenAI, Gemini, Groq or Ollama. A `scripted` provider replays a
+fixed list of tool calls, for working on the loop with no API key and no cost.
+
+### Free providers
+
+| `--provider` | What you need | Limits |
+|---|---|---|
+| `groq` | free key from https://console.groq.com/keys (no card), `GROQ_API_KEY=` in `.env` | `openai/gpt-oss-120b`: 30 requests/min, 8,000 tokens/min, 200,000 tokens/day |
+| `ollama` | [Ollama](https://ollama.com/download) installed, `ollama pull qwen3:8b` (or `qwen3:4b` with 8 GB RAM), and **Context length set to 16k** in Ollama's settings (the default 4k silently cuts prompts; the harness detects this and stops) | none, but slow on a laptop CPU: one repo can take a few hours |
+
+Groq also refuses any single request over 8,000 tokens (HTTP 413), on every free model. So for
+Groq the harness sends 2 functions per conversation, shorter code context, partial file reads
+(`read_file` takes `start_line`/`end_line`), and trims the history before each call.
+
+Free calls cost $0, so `--max-cost` can't stop a run; use `--max-tokens` instead. The eval uses
+90,000 tokens per repo per method on Groq, so baseline + agent for one repo fits in Groq's
+daily allowance, and 300,000 on Ollama, which has no daily limit. Groq calls are paced to stay under its per-minute limits; if the daily
+limit runs out, the run stops with a message saying to continue tomorrow.
 
 ## Quick start
 
