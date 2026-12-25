@@ -3,7 +3,7 @@
 An autonomous agent that writes pytest unit tests for Python code. The agent loop,
 tools and logging are hand-built, with no LangChain or CrewAI, so every step is visible and testable.
 
-> Status: **Week 5 done (evaluation harness).** Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
+> Status: **Week 5 done (evaluation harness).** TestPilot 70% vs one-shot baseline 63% mutation score on 3 repos (one run each). Results: see [evals/results/RESULTS.md](evals/results/RESULTS.md).
 > Week 4: It finds untested functions with `ast` + coverage, sends the model only
 > the code it needs, runs tests in a locked-down Docker container, keeps only tests that pass **and**
 > add coverage, and prints the cost per module in $ and ₹. Evals come in Week 5.
@@ -54,25 +54,43 @@ rupees, and the JSON log in `runs/` has per-call and per-module costs. `--max-co
 run when it has spent $0.25. Prices live in `harness/pricing.py`; override them with
 `PRICE_INPUT_PER_M` / `PRICE_OUTPUT_PER_M`, and the rupee rate with `USD_TO_INR`, in `.env`.
 
-## Results so far
+## Results
 
-First evaluation run, Gemini 3.5 Flash-Lite, December 2026, **before** mutation-guided repair
-(below). 3 of the 5 repos finished for both methods; mutation score was measured on inflection and
-tinydb. Each repo started from scratch (its own tests removed).
+Groq free tier, `openai/gpt-oss-120b`, December 2026. Each repo started from scratch (its own
+tests removed); coverage and mutation score are measured on the selected modules only.
 
-| | One-shot baseline | TestPilot |
-|---|---:|---:|
-| Mutation score (injected bugs caught) | 54% | 56% |
-| Line coverage | 62% | 74% |
-| Pass rate of generated tests | 56% | **100%** |
-| Tests written | 94 | 47 |
+| Repo | Method | Mutation score (killed/checked) | Coverage | Tests | Pass rate |
+|---|---|---:|---:|---:|---:|
+| inflection | baseline | 58% (247/425) | 99% | 10 | 90% |
+| inflection | TestPilot | 58% (248/425) | 99% | 79 | 100% |
+| tinydb | baseline | 71% (45/63) | 86% | 78 | 80% |
+| tinydb | TestPilot | **82%** (52/63) | 83% | 90 | 100% |
+| semver | baseline | 60% (391/647) | 92% | 49 | 80% |
+| semver | TestPilot | **68%** (443/647) | 87% | 58 | 100% |
+| **Average** | baseline | 63% | 92% | 137 in total | 83% |
+| **Average** | TestPilot | **70%** | 90% | 227 in total | **100%** |
 
-Per repo, tinydb: baseline 57% mutation score (36/63), 88% coverage, 80 tests, 90% pass rate;
-TestPilot 51% (32/63), 70% coverage, 21 tests, 100% pass rate, ₹15 for the run.
+Mutation score = share of small injected bugs (mutmut) that make at least one test fail. It shows
+whether tests check behaviour, not just run lines. For the baseline, failing tests are left out
+before mutation testing (mutmut needs a passing suite).
 
-What this says, honestly: TestPilot's tests always pass and it needs half as many of them, but the
-one-shot baseline's (larger, partly failing) suites catch about as many injected bugs. That's why
-the next change targets assertion strength. Full table after a rerun: `evals/results/RESULTS.md`.
+What this does and doesn't show:
+
+- TestPilot caught more injected bugs on tinydb (+11 points) and semver (+8). inflection is a tie.
+- Every TestPilot test passes; 17% of the baseline's tests fail.
+- Coverage is slightly **lower** for TestPilot (90% vs 92% on average): its clean-up deletes tests
+  that fail or add nothing, and some of those covered lines.
+- Each number is from **one run**. The one-shot baseline varies a lot between runs, so small
+  differences may not hold.
+- The three repos were run on slightly different versions of TestPilot while it was being fixed
+  (split prompts for big files, the hold-out rule, the mutmut fix). semver was scored again
+  afterwards with `--rescore` (no new LLM calls), and its TestPilot tests were made before the fix
+  that keeps one broken test file from stopping the clean-up.
+- The mutant round is **held out** from the scored modules, so it did not raise these scores.
+- Two more repos in `evals/repos.json` (parse, schedule) have no valid run yet.
+
+An earlier run with Gemini 3.5 Flash-Lite (before draft-first and mutation-guided repair) gave
+54% vs 56% mutation score, which is what led to the draft-first design.
 
 ### Mutation-guided repair (`harness/mutants.py`)
 
@@ -107,6 +125,7 @@ python evals/run_eval.py tinydb --provider gemini     # one repo at a time
 python evals/run_eval.py all --provider gemini        # all five
 python evals/run_eval.py inflection --provider groq   # free (one repo per day on Groq's free tier)
 python evals/run_eval.py --table                      # rebuild evals/results/RESULTS.md
+python evals/run_eval.py semver --rescore             # mutation-test a saved run's tests again, no LLM calls
 python cli.py ../tinydb --from-scratch --provider gemini --kill-mutants   # single run with the mutant round
 ```
 
