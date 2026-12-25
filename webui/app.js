@@ -119,8 +119,8 @@ async function checkSetup() {
   $("go").disabled = steps.length > 0;
   $("demo").disabled = !setup.docker_ok || !setup.packages_ok;
   $("privacy").textContent = setup.provider === "ollama"
-    ? "Code stays on this computer. Demo mode executes locally using cached responses."
-    : `Code is transmitted to ${provider} for test generation; avoid proprietary source code. Demo mode executes locally using cached responses.`;
+    ? "Code stays on this computer. Demo mode executes locally using prepared responses."
+    : `Code is transmitted to ${provider} for test generation; avoid proprietary source code. Demo mode executes locally using prepared responses.`;
 }
 
 // ---- input

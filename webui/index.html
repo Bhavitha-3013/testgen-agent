@@ -127,7 +127,7 @@
       <ol id="line" class="line">
         <li data-stage="draft"><h3>Synthesize Suite</h3><p>Generate initial pytest coverage from AST/source context and execute in Docker.</p><ul class="events"></ul></li>
         <li data-stage="gaps"><h3>Coverage Gap Analysis</h3><p>Identify uncovered lines and synthesize targeted edge-case tests.</p><ul class="events"></ul></li>
-        <li data-stage="clean"><h3>Verify &amp; Prune</h3><p>Remove failing or redundant assertions, then run final validation.</p><ul class="events"></ul></li>
+        <li data-stage="clean"><h3>Verify &amp; Prune</h3><p>Remove failing tests and tests without assertions, then run final validation.</p><ul class="events"></ul></li>
       </ol>
       <p class="dim" id="patience" hidden>The run continues in the background. Keep the PowerShell window open.</p>
 
