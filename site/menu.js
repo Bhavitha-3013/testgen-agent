@@ -2,17 +2,14 @@
 const btn = document.querySelector(".menu-btn");
 const nav = document.getElementById("nav");
 if (btn && nav) {
-  btn.addEventListener("click", () => {
-    const open = nav.classList.toggle("open");
+  const label = btn.querySelector("span");
+  const set = (open) => {
+    nav.classList.toggle("open", open);
     btn.setAttribute("aria-expanded", String(open));
-    btn.textContent = open ? "Close" : "Menu";
-  });
-  nav.addEventListener("click", (e) => {
-    if (e.target.tagName === "A") {
-      nav.classList.remove("open");
-      btn.setAttribute("aria-expanded", "false");
-      btn.textContent = "Menu";
-    }
-  });
+    if (label) label.textContent = open ? "Close" : "Menu";
+  };
+  btn.addEventListener("click", () => set(!nav.classList.contains("open")));
+  nav.addEventListener("click", (e) => { if (e.target.closest("a")) set(false); });
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") set(false); });
 }
 document.querySelectorAll(".year").forEach((el) => { el.textContent = new Date().getFullYear(); });
