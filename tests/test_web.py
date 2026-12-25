@@ -85,7 +85,7 @@ def test_progress_follows_the_cli_output():
     ("Run error: 1 steps; no test files written; tests never run. error: DailyLimitReached: "
      "The free daily limit for groq model 'x' is used up.", "Try again tomorrow"),
     ("Error: Docker is not running. Start Docker Desktop, or use --sandbox local.", "Docker Desktop"),
-    ("Stopping: reached the budget (90,000 tokens).", "size limit"),
+    ("Stopping: reached the budget (90,000 tokens).", "token budget"),
 ])
 def test_errors_become_plain_advice(line, message):
     p = Progress()
@@ -142,7 +142,7 @@ def fake_cli(tmp_path, code):
 def test_demo_runs_end_to_end(serve, monkeypatch):
     monkeypatch.setattr(webjobs, "DEMO_DELAY", "0")
     call = serve()
-    assert b"Generate tests" in call("GET", "/")[1]
+    assert b"Run Test Agent" in call("GET", "/")[1]
     assert call("GET", "/api/job") == (200, None)
     assert call("POST", "/api/run", {"mode": "demo"})[0] == 200
     job = wait_for(call)

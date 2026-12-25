@@ -37,7 +37,7 @@ STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
           "/style.css": ("style.css", "text/css; charset=utf-8"),
           "/app.js": ("app.js", "text/javascript; charset=utf-8"),
           "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-          "/fonts/archivo.woff2": ("fonts/archivo.woff2", "font/woff2"),
+          "/fonts/inter.woff2": ("fonts/inter.woff2", "font/woff2"),
           "/fonts/jetbrains-mono.woff2": ("fonts/jetbrains-mono.woff2", "font/woff2"),
           "/example.py": ("../examples/shipping/shipping.py", "text/plain; charset=utf-8")}
 MAX_BODY = 40_000_000

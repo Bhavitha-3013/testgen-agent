@@ -5,10 +5,32 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>TestPilot</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
-  <link rel="preload" href="fonts/archivo.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="fonts/inter.woff2" as="font" type="font/woff2" crossorigin>
   <link rel="stylesheet" href="style.css">
 </head>
 <body data-view="input">
+  <!-- Icons: Lucide (https://lucide.dev), ISC licence -->
+  <svg width="0" height="0" class="sprite" aria-hidden="true">
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="m6 14 1.5-2.9A2 2 0 0 1 9.24 10H20a2 2 0 0 1 1.94 2.5l-1.54 6a2 2 0 0 1-1.95 1.5H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3.9a2 2 0 0 1 1.69.9l.81 1.2a2 2 0 0 0 1.67.9H18a2 2 0 0 1 2 2v2"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+    <symbol id="i-demo" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m10 8 6 4-6 4z"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.500-1.200 6.240-2.720a1.170 1.170 0 0 1 1.520 0C14.510 3.810 17 5 19 5a1 1 0 0 1 1 1z"/></symbol>
+    <symbol id="i-box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.730l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.730l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16zM3.300 7l8.700 5 8.700-5M12 22V12"/></symbol>
+    <symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.780-1.630l9.900-10.200a.5.5 0 0 1 .860.460l-1.920 6.020A1 1 0 0 0 13 10h7a1 1 0 0 1 .780 1.630l-9.900 10.200a.5.5 0 0 1-.860-.460l1.920-6.020A1 1 0 0 0 11 14z"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7zM14 2v4a2 2 0 0 0 2 2h4M10 12.500 8 15l2 2.500M14 12.500l2 2.500-2 2.500"/></symbol>
+    <symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.100 0-2-.9-2-2V4c0-1.100.9-2 2-2h10c1.100 0 2 .9 2 2"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="i-ok" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.010"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect width="14" height="14" x="5" y="5" rx="2"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+    <symbol id="i-eraser" viewBox="0 0 24 24"><path d="m7 21-4.300-4.300a2 2 0 0 1 0-2.800l9.600-9.600a2 2 0 0 1 2.800 0l5.600 5.600a2 2 0 0 1 0 2.800L13 21M22 21H7M5 11l9 9"/></symbol>
+  </svg>
   <header>
     <span class="logo"><img src="favicon.svg" alt="" width="24" height="24">TestPilot</span>
     <ul class="ready" id="ready" aria-label="Setup"></ul>
@@ -21,11 +43,11 @@
     <section class="code" aria-label="Your code">
       <div class="bar" id="input-bar">
         <div class="tabs" role="tablist" aria-label="Where is your code?">
-          <button type="button" role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true">Paste code</button>
-          <button type="button" role="tab" id="tab-folder" aria-controls="panel-folder" aria-selected="false" tabindex="-1">Open a folder</button>
+          <button type="button" role="tab" id="tab-paste" aria-controls="panel-paste" aria-selected="true"><svg class="i" aria-hidden="true"><use href="#i-code"/></svg>Paste code</button>
+          <button type="button" role="tab" id="tab-folder" aria-controls="panel-folder" aria-selected="false" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg>Open a folder</button>
         </div>
         <label class="name" id="name-box">File name
-          <input id="name" type="text" value="my_code.py" spellcheck="false" autocomplete="off" maxlength="80"></label>
+          <span class="field"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg><input id="name" type="text" value="my_code.py" spellcheck="false" autocomplete="off" maxlength="80"></span></label>
       </div>
       <div class="bar files" id="files" role="group" aria-label="Files" hidden></div>
 
@@ -41,86 +63,83 @@
       </div>
       <div class="foot" id="paste-foot">
         <span id="size-info"></span>
-        <button type="button" class="link" id="example">Load the example</button>
-        <button type="button" class="link" id="clear">Clear</button>
+        <button type="button" class="link" id="example"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg>Load example</button>
+        <button type="button" class="link" id="clear"><svg class="i" aria-hidden="true"><use href="#i-eraser"/></svg>Clear</button>
       </div>
 
       <div id="panel-folder" class="scroll folder" role="tabpanel" aria-labelledby="tab-folder" hidden>
         <input id="folder" type="file" webkitdirectory multiple class="sr" tabindex="-1" aria-hidden="true">
         <div class="pick">
-          <svg viewBox="0 0 120 90" width="120" height="90" aria-hidden="true">
-            <path d="M8 18a8 8 0 0 1 8-8h26l10 12h52a8 8 0 0 1 8 8v44a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="#3b5bff"/>
-            <path d="M8 38h104v36a8 8 0 0 1-8 8H16a8 8 0 0 1-8-8z" fill="#6f87ff"/>
-            <path d="M46 60l10 10 19-21" fill="none" stroke="#fff" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
-          </svg>
-          <p id="picked" role="status">Choose the folder that holds your Python code</p>
-          <button type="button" class="btn light" id="pick">Choose folder</button>
-          <p class="dim">Your browser may ask to "upload" the files. They are only copied to TestPilot's own
-            folder on this computer, and your original folder is never changed.</p>
+          <span class="tile"><svg class="i" aria-hidden="true"><use href="#i-folder"/></svg></span>
+          <p id="picked" role="status">Select a Python project folder</p>
+          <button type="button" class="btn light" id="pick">Choose Folder</button>
+          <p class="dim">Your browser may ask to "upload" the files. They are copied to a local workspace on this
+            computer, and the original folder is never modified.</p>
         </div>
         <ul id="tree" class="tree"></ul>
       </div>
 
       <div id="viewer" class="scroll" tabindex="0" aria-label="Code under test" hidden></div>
-      <p class="foot key" id="key" hidden><span class="k hit"></span>Runs during the tests
-        <span class="k miss"></span>Not tested yet</p>
+      <p class="foot key" id="key" hidden><span class="k hit"></span>Covered
+        <span class="k miss"></span>Uncovered</p>
     </section>
 
     <!-- right: what TestPilot does with it -->
     <section class="work" aria-label="Tests">
       <section id="setup" class="setup" hidden aria-labelledby="setup-title">
-        <h2 id="setup-title">Finish setting up</h2>
+        <h2 id="setup-title">Complete Setup</h2>
         <ol id="setup-steps"></ol>
-        <button type="button" class="btn quiet" id="recheck">Check again</button>
+        <button type="button" class="btn quiet" id="recheck">Check Again</button>
       </section>
 
       <form id="input" novalidate>
-        <h1>Generate unit tests</h1>
-        <p class="lead">Get a pytest file for the code on the left. Every test is run in Docker, and the ones
-          that fail are removed.</p>
+        <h1>Generate Unit Tests</h1>
+        <p class="lead">Automatically synthesize, execute, and prune pytest suites inside an isolated Docker
+          sandbox.</p>
         <fieldset class="sizes">
-          <legend>Token limit</legend>
-          <label><input type="radio" name="size" value="small"><b>Quick</b><span>30,000</span></label>
-          <label><input type="radio" name="size" value="normal" checked><b>Normal</b><span>90,000</span></label>
-          <label><input type="radio" name="size" value="large"><b>Deep</b><span>180,000</span></label>
+          <legend>Token Budget</legend>
+          <label><input type="radio" name="size" value="small"><b>Standard</b><span>30,000</span></label>
+          <label><input type="radio" name="size" value="normal" checked><b>Balanced</b><span>90,000</span></label>
+          <label><input type="radio" name="size" value="large"><b>Exhaustive</b><span>180,000</span></label>
         </fieldset>
         <div class="row">
-          <button type="submit" class="btn primary" id="go">Generate tests</button>
-          <button type="button" class="btn quiet" id="demo">Play the demo</button>
+          <button type="submit" class="btn primary" id="go"><svg class="i" aria-hidden="true"><use href="#i-play"/></svg>Run Test Agent</button>
+          <button type="button" class="btn quiet" id="demo"><svg class="i" aria-hidden="true"><use href="#i-demo"/></svg>Load Demo</button>
         </div>
         <p id="error" class="alert" role="alert" hidden></p>
-        <p class="dim" id="privacy"></p>
+        <p class="info"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg><span id="privacy"></span></p>
       </form>
 
       <section id="run" hidden aria-labelledby="run-title">
         <div class="row between">
           <h1 id="run-title"></h1>
-          <button type="button" class="btn quiet" id="stop">Stop</button>
+          <button type="button" class="btn quiet" id="stop"><svg class="i" aria-hidden="true"><use href="#i-stop"/></svg><span id="stop-label">Stop</span></button>
         </div>
         <dl class="figures live">
-          <div><dt>Time</dt><dd id="clock">0:00</dd></div>
-          <div><dt>Functions started</dt><dd id="functions">0</dd></div>
-          <div><dt>Tokens used</dt><dd id="tokens">0</dd></div>
+          <div><dt>Elapsed</dt><dd id="clock">0:00</dd></div>
+          <div><dt>Functions</dt><dd id="functions">0</dd></div>
+          <div><dt>Tokens</dt><dd id="tokens">0</dd></div>
         </dl>
-        <p id="wait" class="wait" hidden></p>
+        <p id="wait" class="info" hidden><svg class="i" aria-hidden="true"><use href="#i-clock"/></svg><span id="wait-text"></span></p>
       </section>
 
+      <h2 id="line-title" class="label">Agent pipeline</h2>
       <ol id="line" class="line">
-        <li data-stage="draft"><h2>Draft</h2><p>Ask the AI for a full set of tests, then run them.</p><ul class="events"></ul></li>
-        <li data-stage="gaps"><h2>Fill the gaps</h2><p>Find lines no test runs, and write tests for exactly those.</p><ul class="events"></ul></li>
-        <li data-stage="clean"><h2>Clean up</h2><p>Delete tests that fail or check nothing. Run the rest once more.</p><ul class="events"></ul></li>
+        <li data-stage="draft"><h3>Synthesize Suite</h3><p>Generate initial pytest coverage from AST/source context and execute in Docker.</p><ul class="events"></ul></li>
+        <li data-stage="gaps"><h3>Coverage Gap Analysis</h3><p>Identify uncovered lines and synthesize targeted edge-case tests.</p><ul class="events"></ul></li>
+        <li data-stage="clean"><h3>Verify &amp; Prune</h3><p>Remove failing or redundant assertions, then run final validation.</p><ul class="events"></ul></li>
       </ol>
-      <p class="dim" id="patience" hidden>You can use other tabs while this runs. Keep the PowerShell window open.</p>
+      <p class="dim" id="patience" hidden>The run continues in the background. Keep the PowerShell window open.</p>
 
       <section id="result" hidden aria-labelledby="result-title">
-        <p id="verdict" class="verdict"></p>
         <div class="row between">
-          <h1 id="result-title" tabindex="-1"></h1>
+          <p id="verdict" class="pill"></p>
           <div class="row">
-            <button type="button" class="btn quiet" id="again">Test other code</button>
-            <a class="btn primary" href="/api/tests.zip" id="download" hidden></a>
+            <button type="button" class="btn quiet" id="again"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>New Run</button>
+            <a class="btn primary" href="/api/tests.zip" id="download" hidden><svg class="i" aria-hidden="true"><use href="#i-download"/></svg>Download Tests</a>
           </div>
         </div>
+        <h1 id="result-title" tabindex="-1"></h1>
         <p id="result-sub" class="lead"></p>
         <ul id="notes" class="notes" hidden></ul>
         <dl class="figures" id="figures"></dl>
@@ -128,15 +147,15 @@
         <div class="views" id="views" role="tablist" aria-label="Results">
           <button type="button" role="tab" id="view-tests" aria-controls="tests"></button>
           <button type="button" role="tab" id="view-removed" aria-controls="removed"></button>
-          <button type="button" role="tab" id="view-details" aria-controls="details">Log</button>
+          <button type="button" role="tab" id="view-details" aria-controls="details"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg>Log</button>
         </div>
         <div id="tests" role="tabpanel" aria-labelledby="view-tests"></div>
         <ul id="removed" class="removed" role="tabpanel" aria-labelledby="view-removed" hidden></ul>
       </section>
 
       <details id="details" hidden>
-        <summary>Full log</summary>
-        <p class="dim">Only for finding out what went wrong. You don't need it to use the tests.</p>
+        <summary>Execution log</summary>
+        <p class="dim">Raw agent output, for troubleshooting.</p>
         <pre id="log" tabindex="0"></pre>
       </details>
     </section>

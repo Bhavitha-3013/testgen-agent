@@ -7,6 +7,15 @@ const el = (tag, text, cls) => {
   return node;
 };
 
+const icon = (name) => {
+  const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg"), use = document.createElementNS(ns, "use");
+  svg.setAttribute("class", "i");
+  svg.setAttribute("aria-hidden", "true");
+  use.setAttribute("href", `#i-${name}`);
+  svg.append(use);
+  return svg;
+};
+
 // ---- Python colours
 const TOKENS = new RegExp([
   /(?<com>#[^\n]*)/, /(?<str>(?:\b[rbfuRBFU]{1,2})?(?:"""[\s\S]*?(?:"""|$)|'''[\s\S]*?(?:'''|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?))/,
@@ -69,7 +78,7 @@ async function checkSetup() {
   $("recheck").textContent = "Checking...";
   try { setup = await api("/api/setup"); } catch { return; } finally {
     $("recheck").disabled = false;
-    $("recheck").textContent = "Check again";
+    $("recheck").textContent = "Check Again";
   }
   const steps = [];
   const step = (title, text, commands) => {
@@ -97,17 +106,21 @@ async function checkSetup() {
     li.append(link);
   }
   const provider = setup.provider[0].toUpperCase() + setup.provider.slice(1);
-  const chip = (ok, yes, no) => el("li", ok ? yes : no, ok ? "" : "no");
+  const chip = (ok, name, yes, no) => {
+    const li = el("li", undefined, ok ? "pill good" : "pill bad");
+    li.append(icon(name), ok ? yes : no);
+    return li;
+  };
   $("ready").replaceChildren(
-    chip(setup.docker_ok, setup.sandbox === "local" ? "No sandbox" : "Docker ready", "Docker is off"),
-    chip(setup.key_ok, `${provider} ready`, `${provider} key missing`));
+    chip(setup.docker_ok, "box", setup.sandbox === "local" ? "No sandbox" : "Docker ready", "Docker offline"),
+    chip(setup.key_ok, "zap", `${provider} ready`, `${provider} key missing`));
   $("setup-steps").replaceChildren(...steps);
   $("setup").hidden = !steps.length || document.body.dataset.view !== "input";
   $("go").disabled = steps.length > 0;
   $("demo").disabled = !setup.docker_ok || !setup.packages_ok;
   $("privacy").textContent = setup.provider === "ollama"
-    ? "Your code stays on this computer."
-    : `Your code is sent to ${provider} so the AI can write the tests, so don't use private code. The demo uses prepared answers and sends nothing.`;
+    ? "Code stays on this computer. Demo mode executes locally using cached responses."
+    : `Code is transmitted to ${provider} for test generation; avoid proprietary source code. Demo mode executes locally using cached responses.`;
 }
 
 // ---- input
@@ -149,7 +162,7 @@ function pickFolder(fileList) {
     const shown = files.filter(({ path }) => path.endsWith(".py"));
     $("tree").append(...shown.slice(0, 200).map(({ path }) => el("li", path)));
     if (shown.length > 200) $("tree").append(el("li", `and ${shown.length - 200} more`));
-    $("pick").textContent = "Choose another folder";
+    $("pick").textContent = "Choose Another Folder";
   }
   showError("");
 }
@@ -188,7 +201,8 @@ let sources = [], shownFile = null, marks = {};
 
 function drawFiles(coverage) {
   $("files").replaceChildren(...sources.map(({ file }) => {
-    const button = el("button", file);
+    const button = el("button");
+    button.append(icon("file"), file);
     button.type = "button";
     button.dataset.file = file;
     const c = coverage[file];
@@ -263,7 +277,7 @@ function show(view) {
   $("details").open = false;
   $("input-bar").hidden = !input;
   $("key").hidden = true;
-  $("line").hidden = view === "result";
+  $("line").hidden = $("line-title").hidden = view === "result";
   $("line").classList.toggle("live", view === "run");
   $("patience").hidden = view !== "run";
   if (input) {
@@ -313,9 +327,9 @@ async function follow(job) {
   setText($("tokens"), p.tokens.toLocaleString("en"));
   document.title = `${clock(job.seconds)} Running - TestPilot`;
   $("stop").disabled = stopping;
-  setText($("stop"), stopping ? "Stopping..." : "Stop");
+  setText($("stop-label"), stopping ? "Stopping..." : "Stop");
   $("wait").hidden = !p.waiting_seconds || stopping;
-  setText($("wait"), `Pausing for ${p.waiting_seconds}s. The free AI plan limits how much it can do each minute, so this is normal.`);
+  setText($("wait-text"), `Rate limit reached. Resuming in ${p.waiting_seconds}s. This is expected on a free API tier.`);
   drawLine(p);
   markCurrent(p.current);
   clearTimeout(timer);
@@ -352,9 +366,9 @@ function finish(job) {
   $("again").hidden = false;
 
   const good = job.state === "done" && r.checked && !failed;
-  $("verdict").className = `verdict ${good ? "good" : "warn"}`;
-  $("verdict").textContent = good ? `All ${plural(passed, "check")} passed`
-    : job.state === "stopped" ? "Stopped before the end" : files ? "Not fully checked" : "Nothing to download";
+  $("verdict").className = `pill ${good ? "good" : "warn"}`;
+  $("verdict").replaceChildren(icon(good ? "ok" : "alert"), good ? `All ${plural(passed, "check")} passed`
+    : job.state === "stopped" ? "Stopped" : files ? "Not fully verified" : "No tests generated");
   const title = files ? `Tests for ${job.title}` : `No tests for ${job.title}`;
   $("result-title").textContent = title;
   document.title = `${title} - TestPilot`;
@@ -364,14 +378,13 @@ function finish(job) {
   if (job.state === "stopped") {
     sub = files ? "These tests were written before you stopped, so some of them may fail." : "You stopped before any test was written.";
   } else if (files) {
-    sub = `The result is ${files === 1 ? "one test file" : `${files} test files`}. Keep ${it} with your code and run ${it} after each change to catch anything that breaks.`;
+    sub = `Output: ${files === 1 ? "one pytest file" : `${files} pytest files`}. Commit ${it} with your code and run ${it} after each change to catch regressions.`;
   }
-  if (job.demo && job.state === "done") sub += " In this demo the test code was prepared in advance. The test runs, coverage and clean-up are real.";
+  if (job.demo && job.state === "done") sub += " Demo mode: the test code was prepared in advance; execution, coverage and pruning are real.";
   $("result-sub").textContent = sub;
   $("notes").replaceChildren(...r.notes.map((n) => el("li", n)));
   $("notes").hidden = !r.notes.length;
   $("download").hidden = !files;
-  $("download").textContent = files === 1 ? "Download test file" : "Download test files";
 
   // coverage: the figure here, and the colours in the code on the left
   const hasCoverage = files > 0 && typeof r.coverage_after === "number";
@@ -408,17 +421,17 @@ function finish(job) {
     figures.push(box);
   }
   if (r.checked) figures.push(figure("Tests", count), figure("Checks", passed));
-  figures.push(figure("Time", clock(job.seconds)));
+  figures.push(figure("Elapsed", clock(job.seconds)));
   if (job.progress.tokens) figures.push(figure("Tokens", job.progress.tokens.toLocaleString("en")));
   $("figures").replaceChildren(...figures);
   $("checks").hidden = !r.checked || passed <= count;
   $("checks").textContent = r.had_tests ? "Checks includes the tests this folder already had."
-    : `${plural(count, "test")} made ${passed} checks because some tests run several times with different values.`;
+    : `${plural(count, "test")} ran as ${passed} checks because parametrized tests run once per set of values.`;
 
   $("tests").replaceChildren(...r.tests.map(testCard));
   if (files) {
-    const how = el("p", "To run the tests yourself, unzip the download into the folder with your code and run ", "dim");
-    how.append(el("code", "python -m pytest"), " there. A copy is also saved in ", el("code", r.folder), ".");
+    const how = el("p", "To run locally, unzip the download into your project folder and run ", "dim");
+    how.append(el("code", "python -m pytest"), ". Also saved in ", el("code", r.folder), ".");
     $("tests").append(how);
   }
   $("removed").replaceChildren(...r.removed.map(({ test, why }) => {
@@ -429,9 +442,9 @@ function finish(job) {
     return li;
   }));
   $("view-tests").hidden = !files;
-  $("view-tests").replaceChildren(files === 1 ? "Test file" : "Test files", el("b", files));
+  $("view-tests").replaceChildren(icon("file"), files === 1 ? "Test File" : "Test Files", el("b", files));
   $("view-removed").hidden = !r.removed.length;
-  $("view-removed").replaceChildren("Removed tests", el("b", r.removed.length));
+  $("view-removed").replaceChildren(icon("trash"), "Pruned", el("b", r.removed.length));
   showView(files ? "tests" : r.removed.length ? "removed" : "details");
   document.querySelector(".work").scrollTop = 0;
   $("result-title").focus({ preventScroll: true });
@@ -450,13 +463,15 @@ function showView(name, focus) {
 
 // One test file, with line numbers. Long lines wrap, so nothing is hidden off the side.
 function testCard({ file, content }) {
-  const card = el("article", undefined, "file"), head = el("header"), copy = el("button", "Copy", "btn quiet");
+  const card = el("article", undefined, "file"), head = el("header"), copy = el("button", undefined, "btn quiet"), label = el("span", "Copy"), name = el("h2");
+  copy.append(icon("copy"), label);
+  name.append(icon("file"), file);
   copy.type = "button";
   copy.setAttribute("aria-label", `Copy ${file}`);
   copy.addEventListener("click", async () => {
-    try { await navigator.clipboard.writeText(content); copy.textContent = "Copied"; }
-    catch { copy.textContent = "Couldn't copy"; }
-    setTimeout(() => { copy.textContent = "Copy"; }, 2000);
+    try { await navigator.clipboard.writeText(content); label.textContent = "Copied"; }
+    catch { label.textContent = "Couldn't copy"; }
+    setTimeout(() => { label.textContent = "Copy"; }, 2000);
   });
   const code = el("div", undefined, "listing");
   code.append(...colourLines(content.trimEnd()).map((parts, i) => {
@@ -468,7 +483,7 @@ function testCard({ file, content }) {
     line.append(el("i", i + 1), text);
     return line;
   }));
-  head.append(el("h2", file), copy);
+  head.append(name, copy);
   card.append(head, code);
   return card;
 }
@@ -509,7 +524,7 @@ $("recheck").addEventListener("click", checkSetup);
 $("stop").addEventListener("click", async () => {
   stopping = true;
   $("stop").disabled = true;
-  $("stop").textContent = "Stopping...";
+  $("stop-label").textContent = "Stopping...";
   try { await api("/api/stop", {}); } catch { stopping = false; }
 });
 for (const id of ["tests", "removed", "details"]) $("view-" + id).addEventListener("click", () => showView(id));

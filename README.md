@@ -179,7 +179,7 @@ limit runs out, the run stops with a message saying to continue tomorrow.
 ## Use it in your browser
 
 `web.py` opens TestPilot as a page on your own computer. Paste Python code or choose a folder, click
-**Generate tests**, and watch the functions being worked on light up in your code. At the end every line
+**Run Test Agent**, and watch the functions being worked on light up in your code. At the end every line
 is marked as tested or not, next to the finished tests, the coverage and what was thrown away.
 
 Windows PowerShell, in the `testgen-agent` folder, with Docker Desktop running:
@@ -191,7 +191,7 @@ python web.py
 
 Your browser opens http://127.0.0.1:8765. Keep the PowerShell window open while you use the page, and
 press Ctrl+C in it when you're done. If Docker or the key in `.env` is missing, the page says what to do.
-**Play the demo** needs Docker but no key: its test code is prepared in advance, and the test runs,
+**Load Demo** needs Docker but no key: its test code is prepared in advance, and the test runs,
 coverage and clean-up are real.
 
 - It runs `cli.py` for you, with Groq by default. For another provider: `python web.py --provider gemini`.

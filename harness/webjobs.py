@@ -168,13 +168,13 @@ class Progress:
         elif text.startswith("Building sandbox image"):
             self.doing = "Building the Docker sandbox (first run only, takes a few minutes)"
         elif text.startswith("Drafting a one-shot"):
-            self.doing = "Asking the AI for a first draft of the tests"
+            self.doing = "Requesting the initial suite from the model"
         elif m := re.match(r"draft (\S+) -> Wrote \S+ \((\d+) tests\)", text):
             self.doing = f"Got {m.group(2)} draft tests for {m.group(1)}"
         elif m := re.match(r"Draft: (\d+) of (\d+) tests pass", text):
-            self.doing = f"Ran the draft: {m.group(1)} of {m.group(2)} tests pass, the rest are deleted"
+            self.doing = f"Suite executed: {m.group(1)} of {m.group(2)} tests kept"
         elif text.startswith("Baseline:"):
-            self.stage, self.doing = "gaps", "Looking for code that no test runs yet"
+            self.stage, self.doing = "gaps", "Scanning for uncovered lines"
         elif m := re.match(r"Found (\d+) functions with untested", text):
             self.functions_total = int(m.group(1))
         elif m := re.match(r"=== (\S+) \(\d+/\d+\): (.+)", text):
@@ -187,10 +187,10 @@ class Progress:
             self.doing = "Reading the test results: " + text.removeprefix("✓ Result:").split("(exit_code")[0].strip()
         elif text.startswith("Checking which tests to keep"):
             self.current = None
-            self.stage, self.doing = "clean", "Running everything again and removing tests that fail"
+            self.stage, self.doing = "clean", "Re-running the full suite and pruning failing tests"
         elif re.match(r"Stopping( drafts)?: reached the budget|Run budget:", text):
-            self.note("It reached the size limit you chose, so some code may still be untested. "
-                      "Choose a bigger limit to go further.")
+            self.note("The token budget was used up, so some code may still be untested. "
+                      "Choose a larger budget to go further.")
         elif m := re.match(r"Skipping (\S+): needs (.+?) \(", text):
             self.note(f"{m.group(1)} was skipped because it needs {m.group(2)}, which the sandbox doesn't have.")
         elif re.match(r"Error:|Run error:|draft \S+: skipped|Curation failed|Final check failed", text) \
