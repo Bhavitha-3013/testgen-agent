@@ -276,8 +276,9 @@ python -m pytest
   missing one on semver were bugs in the measurement, not in the tests: once a docs file changed
   `sys.path`, once semver's own pytest config did. In both cases the tests ran the original code instead of mutmut's changed copy.
 - **Passing is not checking.** My first version had a 100% pass rate but caught about as many bugs
-  as one LLM call. Leading with mutation score, then feeding surviving mutants back to the agent,
-  is what moved it.
+  as one LLM call. Making mutation score the main metric showed the problem. The later gains came
+  from drafting first, filling gaps and keeping every passing test, not from the mutant round, which
+  added no tests for the scored modules.
 - **An agent loop can waste its budget.** Re-sending history and whole files ate most tokens, so a
   single one-shot call often beat the whole loop. Fix: draft first, then let the agent fill only gaps.
 - **Free models need engineering.** Groq's free tier refuses any request over 8,000 tokens and
