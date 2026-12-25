@@ -142,7 +142,7 @@ def fake_cli(tmp_path, code):
 def test_demo_runs_end_to_end(serve, monkeypatch):
     monkeypatch.setattr(webjobs, "DEMO_DELAY", "0")
     call = serve()
-    assert b"Run Test Agent" in call("GET", "/")[1]
+    assert b"Run Test Agent" in call("GET", "/app/")[1]
     assert call("GET", "/api/job") == (200, None)
     assert call("POST", "/api/run", {"mode": "demo"})[0] == 200
     job = wait_for(call)
@@ -197,6 +197,19 @@ def test_bad_input_starts_nothing(serve, tmp_path):
     assert status == 400 and "line 1" in data["error"]
     assert call("GET", "/api/job")[1] is None
     assert not any((tmp_path / "runs").iterdir())
+
+
+def test_landing_page_is_the_front_door_and_knows_the_agent_is_running(serve):
+    call = serve()
+    status, page = call("GET", "/")
+    assert status == 200 and b"<html lang=\"en\" data-live>" in page and b'id="try-code"' in page
+    assert b"data-live>" not in (env.PROJECT_ROOT / "site" / "index.html").read_bytes()  # static copy
+    for path in ("/style.css", "/try.js", "/img/web-app.webp", "/app/app.js", "/app/highlight.js",
+                 "/app/fonts/inter.woff2", "/example.py"):
+        assert call("GET", path)[0] == 200, path
+    assert call("GET", "/app")[0] == 302
+    status, page = call("GET", "/nope")
+    assert status == 404 and b"<html" in page
 
 
 def test_other_websites_are_refused(serve):

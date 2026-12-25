@@ -3,7 +3,7 @@
     python web.py                  # opens http://127.0.0.1:8765
     python web.py --port 9000      # if 8765 is taken
 
-Paste code or choose a folder, click "Generate tests", and watch the run. It uses the key in your
+The landing page opens with a box for your code; the full app is at /app/. It uses the key in your
 .env file and your Docker, exactly like cli.py. Only this computer can open the page.
 """
 
@@ -32,14 +32,21 @@ from harness.sandbox import DockerRunner
 from harness.webjobs import (DEMO_REPO, InputError, Job, check_code, check_module_name,
                              save_project)
 
-WEBUI = env.PROJECT_ROOT / "webui"
-STATIC = {"/": ("index.html", "text/html; charset=utf-8"),
-          "/style.css": ("style.css", "text/css; charset=utf-8"),
-          "/app.js": ("app.js", "text/javascript; charset=utf-8"),
-          "/favicon.svg": ("favicon.svg", "image/svg+xml"),
-          "/fonts/inter.woff2": ("fonts/inter.woff2", "font/woff2"),
-          "/fonts/jetbrains-mono.woff2": ("fonts/jetbrains-mono.woff2", "font/woff2"),
-          "/example.py": ("../examples/shipping/shipping.py", "text/plain; charset=utf-8")}
+MIME = {".html": "text/html; charset=utf-8", ".css": "text/css; charset=utf-8",
+        ".js": "text/javascript; charset=utf-8", ".svg": "image/svg+xml", ".woff2": "font/woff2",
+        ".webp": "image/webp"}
+
+
+def static_files(folder: str, prefix: str) -> dict[str, Path]:
+    """URL -> file, for the known file types in `folder`. Nothing outside this list is served."""
+    root = env.PROJECT_ROOT / folder
+    return {prefix + p.relative_to(root).as_posix(): p for p in root.rglob("*") if p.suffix in MIME}
+
+
+# The landing page (site/) is the front door; the app (webui/) lives under /app/.
+STATIC = {**static_files("site", "/"), **static_files("webui", "/app/")}
+STATIC["/"], STATIC["/app/"] = STATIC["/index.html"], STATIC["/app/index.html"]
+EXAMPLE = env.PROJECT_ROOT / "examples" / "shipping" / "shipping.py"
 MAX_BODY = 40_000_000
 TOKEN_LIMITS = {"small": 30_000, "normal": 90_000, "large": 180_000}  # Groq's free day is 200,000
 
@@ -153,11 +160,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'")
+        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
         for name, value in headers.items():
             self.send_header(name.replace("_", "-"), value)
         self.end_headers()
         self.wfile.write(body)
+
+    def _page(self, path: Path, status: int = 200) -> None:
+        body = path.read_bytes()
+        if path.name == "index.html":
+            # tells the landing page that the agent is here, so it shows its code box
+            body = body.replace(b'<html lang="en">', b'<html lang="en" data-live>', 1)
+        self._send(status, body, MIME[path.suffix])
 
     def _json(self, data, status: int = 200) -> None:
         self._send(status, json.dumps(data).encode("utf-8"), "application/json")
@@ -167,8 +181,11 @@ class Handler(BaseHTTPRequestHandler):
             return self._json({"error": "not allowed"}, 403)
         url = urlsplit(self.path)
         if url.path in STATIC:
-            name, kind = STATIC[url.path]
-            return self._send(200, (WEBUI / name).read_bytes(), kind)
+            return self._page(STATIC[url.path])
+        if url.path == "/app":
+            return self._send(302, b"", "text/plain", Location="/app/")
+        if url.path == "/example.py":
+            return self._send(200, EXAMPLE.read_bytes(), "text/plain; charset=utf-8")
         if url.path == "/api/setup":
             return self._json(self.app.setup())
         if url.path == "/api/job":
@@ -180,7 +197,9 @@ class Handler(BaseHTTPRequestHandler):
         if url.path == "/api/tests.zip" and (data := self.app.tests_zip()):
             return self._send(200, data, "application/zip",
                               Content_Disposition='attachment; filename="testpilot-tests.zip"')
-        self._json({"error": "not found"}, 404)
+        if url.path.startswith("/api/"):
+            return self._json({"error": "not found"}, 404)
+        self._page(STATIC["/404.html"], 404)
 
     def do_POST(self) -> None:
         # A JSON content type can't be sent by another site without the browser asking us first.

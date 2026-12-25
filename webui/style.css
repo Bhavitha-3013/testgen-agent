@@ -33,7 +33,7 @@ button, a, .field, .sizes label { transition: background-color .12s, border-colo
 
 body > header { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 56px; padding: 8px 20px;
   background: var(--slate-900); color: #fff; border-bottom: 1px solid var(--slate-700); }
-.logo { flex: none; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
+.logo { color: inherit; text-decoration: none; flex: none; display: flex; align-items: center; gap: 10px; font-size: 15px; font-weight: 600; letter-spacing: -.01em; }
 .logo img { flex: none; border-radius: 6px; }
 .ready { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; margin: 0; padding: 0; list-style: none; }
 .pill { display: inline-flex; align-items: center; gap: 6px; width: max-content; max-width: 100%; margin: 0; padding: 3px 10px 3px 8px; border: 1px solid; border-radius: 99px; font-size: 13px; line-height: 20px; font-weight: 500; }

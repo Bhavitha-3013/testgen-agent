@@ -25,6 +25,9 @@ code { font-size: .88em; }
 .wrap { max-width: var(--max); margin: 0 auto; padding: 0 24px; }
 .i { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 
+/* web.py marks the page with data-live: the agent is running, so the code box replaces the screenshot */
+html:not([data-live]) [data-live-only], html[data-live] [data-static], [hidden] { display: none !important; }
+
 /* ---- header ---- */
 .top { position: sticky; top: 0; z-index: 20; background: #0f172ae6; backdrop-filter: blur(8px); border-bottom: 1px solid var(--slate-700); color: #fff; }
 .top .wrap { display: flex; align-items: center; justify-content: space-between; gap: 16px; height: 60px; }
@@ -163,6 +166,39 @@ footer .mono { font-size: 12.5px; }
 .notfound h1 { margin: 12px 0; font-size: clamp(2rem, 5vw, 3rem); letter-spacing: -.03em; }
 .notfound p { margin: 0 0 28px; color: var(--slate-soft); }
 .notfound .buttons { justify-content: center; }
+
+/* code box */
+.run-note { margin: 18px 0 0; font-size: 14px; color: var(--slate-soft); }
+.run-note a { color: #a5b4fc; }
+.try { display: flex; flex-direction: column; margin-top: 40px; border: 1px solid var(--slate-700); border-radius: 12px; overflow: hidden; background: #0b1224; box-shadow: 0 24px 60px -20px #000c; }
+.try:focus-within { border-color: #6366f1; }
+.try-bar { display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 8px 0 16px; border-bottom: 1px solid var(--slate-700); background: var(--slate-800); color: var(--slate-soft); }
+.try-bar input { flex: 1; min-width: 0; height: 32px; padding: 0 8px; border: 1px solid transparent; border-radius: 6px; background: none; color: #f1f5f9; font: 13px var(--mono); }
+.try-bar input:hover { border-color: #475569; } .try-bar input:focus { outline: 0; border-color: var(--accent-light); background: var(--slate-900); }
+.try-bar :is(button, a) { flex: none; padding: 5px 10px; border: 0; border-radius: 6px; background: none; color: var(--slate-soft); font: 500 13px/20px var(--sans); text-decoration: none; cursor: pointer; }
+.try-bar :is(button, a):hover { background: var(--slate-700); color: #f1f5f9; }
+.try-code { height: 340px; overflow: auto; scrollbar-color: #475569 transparent; }
+.try-stack { display: grid; min-width: 100%; width: max-content; min-height: 100%; }
+.try-stack > * { grid-area: 1 / 1; margin: 0; padding: 16px 20px 24px; border: 0; font: 13px/21px var(--mono); font-variant-ligatures: none !important; tab-size: 4; white-space: pre; }
+.try-stack pre { color: var(--slate-ink); } .try-stack pre * { font-variant-ligatures: none; }
+.try-stack textarea { width: 100%; height: 100%; outline: 0; resize: none; overflow: hidden; background: none; color: transparent; caret-color: #fff; }
+.try-stack textarea::placeholder { color: var(--slate-soft); } .try-stack textarea::selection { background: #6366f173; }
+.t-key { color: #a5b4fc; } .t-str { color: #86efac; } .t-num { color: #fdba74; } .t-com { color: #94a3b8; } .t-def { color: #f8fafc; font-weight: 600; }
+.try-error { margin: 0; padding: 10px 16px; border-top: 1px solid #f43f5e40; background: #f43f5e1a; color: #fda4af; font-size: 14px; }
+.try-error a { color: #fff; }
+.try-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 12px; border-top: 1px solid var(--slate-700); background: var(--slate-800); font-size: 13px; color: var(--slate-soft); }
+.try-foot .btn { font-family: var(--sans); cursor: pointer; } .try-foot .btn:disabled { opacity: .6; cursor: default; }
+.try-foot .ghost { background: none; border-color: #475569; } .try-foot span:last-child { margin-left: auto; padding-right: 4px; }
+[data-live] .hero { padding-bottom: 72px; }
+@media (min-width: 961px) {
+  [data-live] .hero { padding-top: 64px; }
+  [data-live] .hero > .wrap { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.12fr); column-gap: 48px; align-content: start; grid-template-rows: repeat(5, auto) 1fr; }
+  [data-live] .hero > .wrap > * { grid-column: 1; }
+  [data-live] .hero > .wrap > .eyebrow { justify-self: start; }
+  [data-live] .hero h1 { font-size: 2.6rem; }
+  [data-live] .hero > .wrap > .try { grid-column: 2; grid-row: 1 / 7; margin: 0; align-self: start; }
+  [data-live] .hero > .wrap > .stats { grid-column: 1 / -1; grid-row: 7; max-width: none; }
+}
 
 @media (max-width: 960px) {
   .bars .repos { grid-template-columns: 1fr; gap: 18px; }

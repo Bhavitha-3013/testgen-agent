@@ -196,9 +196,10 @@ limit runs out, the run stops with a message saying to continue tomorrow.
 
 ## Use it in your browser
 
-`web.py` opens TestPilot as a page on your own computer. Paste Python code or choose a folder, click
-**Run Test Agent**, and watch the functions being worked on light up in your code. At the end every line
-is marked as tested or not, next to the finished tests, the coverage and what was thrown away.
+`web.py` opens the landing page on your own computer, with a box for your code. Paste Python code, or
+choose a folder in the full app (`/app/`), click **Run Test Agent**, and watch the functions being
+worked on light up in your code. At the end every line is marked as tested or not, next to the finished
+tests, the coverage and what was thrown away.
 
 Windows PowerShell, in the `testgen-agent` folder, with Docker Desktop running:
 
@@ -313,7 +314,7 @@ testgen-agent/
 ├── examples/shipping/        # the web page's example and demo
 ├── tests/                # tests for the harness itself
 ├── docs/notes.md         # problems hit + what I learned
-├── site/                 # landing page (static HTML, no build step)
+├── site/                 # landing page; web.py serves it with a working code box, a static host without
 └── cli.py
 ```
 

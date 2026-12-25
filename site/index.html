@@ -59,16 +59,38 @@
           <li class="pill"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg>100% of kept tests pass</li>
         </ul>
         <div class="buttons">
-          <a class="btn primary" href="#start">Get started<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="btn primary" href="#start" data-static>Get started<svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          <a class="btn ghost" href="/app/" data-live-only><svg class="i" aria-hidden="true"><use href="#i-monitor"/></svg>Open full app</a>
           <a class="btn ghost" href="https://github.com/Bhavitha-3013/testgen-agent"><svg class="i" aria-hidden="true"><use href="#i-github"/></svg>View source</a>
         </div>
+        <p class="run-note" data-static>To test your own code, start the web app with <code>python web.py</code>.
+          <a href="#start" id="local-link">See how</a></p>
+        <!-- Shown only when web.py serves this page, because the agent needs Docker and an API key. -->
+        <form class="window try" id="try" data-live-only novalidate>
+          <div class="try-bar">
+            <svg class="i" aria-hidden="true"><use href="#i-file"/></svg>
+            <input id="try-name" type="text" value="my_code.py" aria-label="File name" spellcheck="false" autocomplete="off" maxlength="80">
+            <button type="button" id="try-clear">Clear</button>
+            <a href="/app/#folder">Open a folder</a>
+          </div>
+          <div class="try-code"><div class="try-stack">
+            <pre id="try-paint" aria-hidden="true"></pre>
+            <textarea id="try-code" aria-label="Python code" placeholder="Paste your Python code here" spellcheck="false" autocapitalize="off" autocomplete="off" wrap="off"></textarea>
+          </div></div>
+          <p class="try-error" id="try-error" role="alert" hidden></p>
+          <div class="try-foot">
+            <button type="submit" class="btn primary" id="try-go"><span>Run Test Agent</span><svg class="i" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+            <button type="button" class="btn ghost" id="try-demo">Load Demo</button>
+            <span id="try-privacy"></span>
+          </div>
+        </form>
         <div class="stats">
           <div class="stat"><b>70%<small>vs 63%</small></b><span>Mutation score vs one-shot baseline</span></div>
           <div class="stat"><b>100%<small>vs 83%</small></b><span>Pass rate of generated tests</span></div>
           <div class="stat"><b>₹0</b><span>Evaluation cost on Groq's free tier</span></div>
         </div>
       </div>
-      <div class="shot">
+      <div class="shot" data-static>
         <div class="window">
           <div class="chrome"><i></i><i></i><i></i><span>127.0.0.1:8765</span></div>
           <img src="img/web-app.webp" width="1600" height="950" alt="The TestPilot web app: Python code on the left with every covered line marked, and on the right the generated pytest file with 100% line coverage and all 7 checks passed.">
@@ -134,7 +156,7 @@
             <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Live progress.</b> The functions being tested light up in the editor, with elapsed time and token usage.</span></li>
             <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Line-level coverage.</b> Every line is marked covered or uncovered when the run finishes.</span></li>
             <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Full transparency.</b> See the final test file, every pruned test and the execution log.</span></li>
-            <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Demo mode.</b> Try it without an API key using cached responses and real test runs.</span></li>
+            <li><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span><b>Demo mode.</b> Try it without an API key using prepared responses and real test runs.</span></li>
           </ul>
         </div>
         <figure>
@@ -209,7 +231,7 @@
 <span class="p">$</span> python cli.py ../tinydb --from-scratch --provider groq</code></pre>
           </div>
         </div>
-        <p class="info"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Code is transmitted to the selected LLM provider for test generation; avoid proprietary source code. Demo mode executes locally using cached responses.</span></p>
+        <p class="info"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>Code is transmitted to the selected LLM provider for test generation; avoid proprietary source code. Demo mode executes locally using prepared responses.</span></p>
       </div>
     </section>
   </main>
@@ -226,5 +248,6 @@
     </div>
   </footer>
   <script src="menu.js"></script>
+  <script src="try.js"></script>
 </body>
 </html>
