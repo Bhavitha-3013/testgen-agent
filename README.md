@@ -5,7 +5,7 @@ tools and logging are hand-built, with no LangChain or CrewAI, so every step is 
 
 > **Result:** TestPilot's tests caught 70% of injected bugs vs 63% for a one-shot baseline, on 3
 > open-source repos (one run each, free Groq model), and 100% of its tests pass vs 83%. See
-> [Results](#results) and [Limitations](#limitations). Landing page: [`site/`](site/index.html).
+> [Results](#results) and [Limitations](#limitations). Website: **https://bhavitha-3013.github.io/testgen-agent/** (source in [`site/`](site/)).
 
 ## Architecture
 
